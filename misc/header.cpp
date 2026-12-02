@@ -53,20 +53,20 @@ int fexists(const char* str){
 void my_bgzf_write(BGZF *fp, const void *data, size_t length){
   if(bgzf_write(fp,data,length)!=length){
     fprintf(stderr,"\t-> Problem writing bgzf block of size: %lu\n",length);
-    exit(0);
+    exit(1);
   }
 
 }
 void my_bgzf_seek(BGZF *fp, int64_t pos, int whence){
   if(bgzf_seek(fp,pos,whence)<0){
-    fprintf(stderr,"\t-> Problems seeking in bgzf_seek");
-    exit(0);
+    fprintf(stderr,"\t-> Problems seeking in bgzf_seek\n");
+    exit(1);
   }
 }
 void my_bgzf_read(BGZF *fp, void *data, size_t length){
   if(length!=bgzf_read(fp,data,length)){
     fprintf(stderr,"\t-> Problem reading chunk in bgzf_read\n");
-    exit(0);
+    exit(1);
   }
 
 }
@@ -91,7 +91,7 @@ size_t getTotalSystemMemory(){
 char * get_region(char *extra,int &start,int &stop) {
   if(!extra){
     fprintf(stderr,"Must supply parameter for -r option\n");
-    return NULL;
+    exit(1);
   }
   if(strrchr(extra,':')==NULL){//only chromosomename
     char *ref = extra;
@@ -113,6 +113,10 @@ char * get_region(char *extra,int &start,int &stop) {
 
   if(tok[0]=='-'){//only contains stop ex: chr21:-stop
     tok =strtok(tok,"-");
+    if(tok==NULL){
+      fprintf(stderr,"\t-> Problem with -r %s: no stop after '-'\n",ref);
+      exit(1);
+    }
     stop = atoi(tok);
   }else{
     //catch single point
@@ -137,10 +141,9 @@ char * get_region(char *extra,int &start,int &stop) {
     }
     
   }
-  if(stop!=-1&&stop<start){
-    fprintf(stderr,"endpoint:%d is larger than startpoint:%d\n",start,stop);
-    exit(0);
-    
+  if(stop!=-1&&stop<=start){
+    fprintf(stderr,"\t-> Problem with -r %s: startpoint:%d is larger than endpoint:%d\n",ref,start+1,stop);
+    exit(1);
   }
   if(0){
     fprintf(stderr,"[%s] ref=%s,start=%d,stop=%d\n",__FUNCTION__,ref,start,stop);
