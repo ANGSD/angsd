@@ -131,6 +131,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing realSFS cat"
+time ./testSafCat.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS cat exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing realSFS -r and truncated saf files"
 time ./testSafHeader.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then

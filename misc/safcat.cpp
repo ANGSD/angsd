@@ -21,34 +21,30 @@
 #include "safreader.h"
 #include "safcat.h"
 #include "realSFS_args.h"
-#include <fstream>
+#include <set>
 #include "misc.h"
+#include "../aio.h"
 
 std::vector<char*> getFilenames(const char * name,int nInd){
   fprintf(stderr,"\t-> Reading saf.idx from: %s\n",name);
-  if(strchr(name,'\r')){
-    fprintf(stderr,"\t\t-> Filelist contains carriage return. Looks like a windows file please remove hidden \'\r\' from filelist\n");
-    exit(0);
-  }
-  
-  if(!fexists(name)){
+  gzFile gz = Z_NULL;
+  if(!fexists(name)||(gz=gzopen(name,"rb"))==Z_NULL){
     fprintf(stderr,"[%s]\t-> Problems opening file: %s\n",__FUNCTION__,name);
-    exit(0);
+    exit(1);
   }
-  const char* delims = " \t";
+  const char* delims = " \t\r\n";
   std::vector<char*> ret;
-  std::ifstream pFile(name,std::ios::in);
 
-  char buffer[LENS];
-  while(!pFile.eof()){
-    pFile.getline(buffer,LENS);
-    char *tok = strtok(buffer,delims);
-    while(tok!=NULL){
-      if(tok[0]!='#')
-	ret.push_back(strdup(buffer));
-      tok = strtok(NULL,delims);
-    }
+  //one or more filenames per line, '#' starts a comment. tgets grows buf
+  //so lines of any length are read
+  int len = 4096;
+  char *buf = (char*) malloc(len);
+  while(aio::tgets(gz,&buf,&len)){
+    for(char *tok = strtok(buf,delims);tok!=NULL&&tok[0]!='#';tok = strtok(NULL,delims))
+      ret.push_back(strdup(tok));
   }
+  free(buf);
+  gzclose(gz);
   if(nInd>0) {
      if(ret.size()<nInd)
       fprintf(stderr,"\t-> Number of samples is smaller than subset requested %lu vs %d\n",ret.size(),nInd);
@@ -73,8 +69,7 @@ std::vector<char*> getFilenames(const char * name,int nInd){
 //ideally this should functionality should be included in the saf_init context such that the analyses parts doesnt care about the actual backend of the data.
 int saf_cat(int argc,char **argv){
   fprintf(stderr,"\t-> This will cat together .saf files from angsd\n");
-  fprintf(stderr,"\t-> regions has to be disjoint between saf files. This WONT be checked (alot) !\n");
-  fprintf(stderr,"\t-> This has only been tested on safs for different chrs !\n");
+  fprintf(stderr,"\t-> The saf files must have different chromosomes, the same number of chromosomes (nChr) and the same saf version\n");
   fprintf(stderr,"\t Examples:\n\t\t \'realSFS cat chr1.saf.idx chr2.saf.idx -outnames merged -P 10\'\n");
   fprintf(stderr,"\t\t \'realSFS cat -b file.list -outnames merged -P 10\'\n");
   fprintf(stderr,"\t\t Possible options: -b file.list -P nThreads \n");
@@ -83,6 +78,12 @@ int saf_cat(int argc,char **argv){
   std::vector<char *> saffiles; //<- when user is using -b
   int nThreads = 1;
   while(*argv){
+    if(!strcasecmp(*argv,"-outnames")||!strcasecmp(*argv,"-P")||!strcasecmp(*argv,"-b")){
+      if(argv[1]==NULL){
+	fprintf(stderr,"\t-> %s needs a value\n",*argv);
+	exit(1);
+      }
+    }
     if(!strcasecmp(*argv,"-outnames"))
       outnames = strdup(*(++argv));
     else if(!strcasecmp(*argv,"-P"))
@@ -90,23 +91,44 @@ int saf_cat(int argc,char **argv){
     else if(!strcasecmp(*argv,"-b")){
       char *shifted = *(++argv);
       fprintf(stderr,"\t-> Will read in filenames frome file: %s\n",shifted);
-      saffiles = getFilenames(shifted,0);
-      fprintf(stderr,"\t-> Has added: %lu\n",saffiles.size());
+      std::vector<char *> tmp = getFilenames(shifted,0);
+      saffiles.insert(saffiles.end(),tmp.begin(),tmp.end());
+      fprintf(stderr,"\t-> Has added: %lu\n",tmp.size());
     }else
       saffiles.push_back(strdup(*argv));
     argv++;
   }
   if(outnames==NULL){
     fprintf(stderr,"\t-> You need to supply -outnames PREFIX\n");
-    exit(0);
+    exit(1);
+  }
+  if(saffiles.size()==0){
+    fprintf(stderr,"\t-> You need to supply saf.idx files to merge\n");
+    exit(1);
   }
   for(int i=0;i<saffiles.size();i++)
     saf.push_back(persaf_init<float>(saffiles[i],0));
 
   fprintf(stderr,"\t-> outnames: \'%s\' number of safs:%lu nThreads: %d\n",outnames,saf.size(),nThreads);
-  
-  if(!outnames)
-    return 0;
+
+  //check all files before writing anything, so a problem doesn't leave a half merged saf
+  std::set<char*,ltstr> chrs;//names are owned by saf[i]->mm
+  for(uint i=0;i<saf.size();i++){
+    if(saf[0]->nChr!=saf[i]->nChr){
+      fprintf(stderr,"\t-> Different number of samples in the different saf files: %s has nChr %lu and %s has nChr %lu, will exit\n",saffiles[0],saf[0]->nChr,saffiles[i],saf[i]->nChr);
+      exit(1);
+    }
+    if(saf[0]->version!=saf[i]->version){
+      fprintf(stderr,"\t-> Different safversion in the different saf files: %s and %s, will exit\n",saffiles[0],saffiles[i]);
+      exit(1);
+    }
+    for(myMap::iterator it=saf[i]->mm.begin();it!=saf[i]->mm.end();++it)
+      if(!chrs.insert(it->first).second){
+	fprintf(stderr,"\t-> Chromosome \'%s\' is in more than one saf file (again in %s), will exit\n",it->first,saffiles[i]);
+	exit(1);
+      }
+  }
+
   BGZF *outfileSAF =  openFileBG(outnames,SAF);
   BGZF *outfileSAFPOS =  openFileBG(outnames,SAFPOS);
   fprintf(stderr,"\t-> Number of threads: %d\n",nThreads);
@@ -132,14 +154,6 @@ int saf_cat(int argc,char **argv){
     fprintf(stderr,"\r\t-> Merging %d/%lu ",i,saf.size());fflush(stderr);
     if(i==0)
       fwrite(&saf[0]->nChr,sizeof(size_t),1,outfileSAFIDX);
-    if(i>0 && saf[0]->nChr!=saf[i]->nChr){
-      fprintf(stderr,"\t-> Different number of samples in the different saf files, will exit\n");
-      break;
-    }
-    if(i>1 &&safversion!=saf[i]->version){
-      fprintf(stderr,"\t-> Different safversion in the different saf files, will exit\n");
-      break;
-    }
     for(myMap::iterator it=saf[i]->mm.begin();it!=saf[i]->mm.end();++it){
       int *ppos = new int[it->second.nSites];
       my_bgzf_seek(saf[i]->pos,it->second.pos,SEEK_SET);
@@ -154,6 +168,10 @@ int saf_cat(int argc,char **argv){
 	}else if(safversion==3){
 	  int band[2];
 	  my_bgzf_read(saf[i]->saf, band, 2*sizeof(int));
+	  if(band[0]<0||band[1]<0||band[0]+band[1]>(int)saf[0]->nChr+1){
+	    fprintf(stderr,"\t-> Problem with the band (start:%d length:%d) of site %d on \'%s\' in %s, will exit\n",band[0],band[1],ppos[s],it->first,saffiles[i]);
+	    exit(1);
+	  }
 	  my_bgzf_read(saf[i]->saf, flt, band[1]*sizeof(float));
 	  my_bgzf_write(outfileSAF,band,2*sizeof(int));
 	  my_bgzf_write(outfileSAF,flt,band[1]*sizeof(float));
@@ -192,18 +210,30 @@ int saf_check(int argc,char **argv) {
   if(argc==0)
     return 0;
   args *pars = getArgs(argc,argv);
-  ASSERT(pars->saf.size()==1);
+  if(pars==NULL)
+    exit(1);
+  if(pars->saf.size()!=1){
+    fprintf(stderr,"\t-> check takes one saf.idx file, not %lu\n",pars->saf.size());
+    exit(1);
+  }
+  int nbad = 0;
   for(myMap::iterator it=pars->saf[0]->mm.begin();it!=pars->saf[0]->mm.end();++it){
     int *ppos = new int[it->second.nSites];
     my_bgzf_seek(pars->saf[0]->pos,it->second.pos,SEEK_SET);
     my_bgzf_read(pars->saf[0]->pos,ppos,sizeof(int)*it->second.nSites);
     for(int i=1;i<it->second.nSites;i++){
-      if(ppos[i]<=ppos[i-1])
+      if(ppos[i]<=ppos[i-1]){
 	fprintf(stderr,"\t-> problems with unsorted saf file chromoname: \'%s\' pos[%d]:%d vs posd[%d-1]:%d\n",it->first,i,ppos[i],i,ppos[i-1]);
+	nbad++;
+      }
     }
-      
+
     delete [] ppos;
   }
   destroy_args(pars);
+  if(nbad>0){
+    fprintf(stderr,"\t-> %d sites are not sorted\n",nbad);
+    exit(1);
+  }
   return 0;
 }
