@@ -97,6 +97,10 @@ int main_dadi(int argc, char** argv){
   }
   args *arg = getArgs(argc,argv);
   std::vector<persaf *> &saf =arg->saf;
+  if(saf.size()==0){
+    fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
+    exit(1);
+  }
   if(saf.size()==1)
     saf[0]->kind = 2;
   for(int i=0;i<saf.size();i++)

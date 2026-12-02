@@ -56,7 +56,7 @@ void handler(int s) {
   fprintf(stderr,"\n\t-> If you really want \'realSFS\' to exit uncleanly ctrl+c: %d more times\n",really_kill+1);
   fflush(stderr);
   if(!really_kill)
-    exit(0);
+    exit(1);
   VERBOSE=0;
   SIG_COND=0;
 }
@@ -165,10 +165,10 @@ void make_folder (size_t*& mapping, int*& weight, int*& keep, int fold, int* chr
     // with 2 or more it is every bin on the line/plane b0+b1+... = chr_sum/2,
     // not only the bin with 2*bin[i] == chr[i] in all populations.
     bool do_fold = fold && 2*bin_sum > chr_sum;
-    bool double_counted = fold && 2*bin_sum == chr_sum;
+    bool on_antidiagonal = fold && 2*bin_sum == chr_sum;
 
     mapping[lind] = do_fold ? sfs_linear_index(bin, chr, npop, true) : lind;
-    weight[lind] = double_counted ? 2 : 1;
+    weight[lind] = on_antidiagonal ? 2 : 1;
     keep[lind] = do_fold ? 0 : 1;
   } 
   while(multi_saf_loop(bin, chr, npop-1));
@@ -200,7 +200,7 @@ int *makefoldadjust(int *ary,int len){
       ret[i] = 2;
     else if(nobs>2){
       fprintf(stderr,"nobs>2: should only be 1 or 2\n");
-      exit(0);
+      exit(1);
     }
   }
   for(int i=0;0&&i<len;i++)
@@ -286,7 +286,7 @@ int bins (int argc, char **argv)
   if (pars->saf.size() == 0)
   {
     fprintf(stderr, "[bins] No saf.idx files, exiting\n");
-    exit(0);
+    exit(1);
   }
 
   size_t * foldremapper;
@@ -335,11 +335,9 @@ int print_header(int argc, char **argv)
   }
   
   args *pars = getArgs(argc,argv);
-  if(!pars)
-    return 1;
   if(pars->saf.size()!=1){
     fprintf(stderr,"print_header only implemented for single SAF\n");
-    exit(0);
+    exit(1);
   }
   writesaf_header(stdout,pars->saf[0]);
   
@@ -379,15 +377,25 @@ int print_multi(args *arg)
       char *tmp =(char*) calloc(newlen,sizeof(char));
       memcpy(tmp,saf[i]->fname,strlen(saf[i]->fname)-4);
       fprintf(stderr,"\t-> Generating outputfile: %s\n",tmp);
-      oldfp[i] = fopen(tmp,"wb");
+      if((oldfp[i] = fopen(tmp,"wb"))==NULL){
+        fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",tmp);
+        exit(1);
+      }
       free(tmp);
     }
-    size_t newlen = strlen(dirname(saf[0]->fname))+100;
+    //dirname can change its argument (glibc), so give it a copy
+    char *fcopy = strdup(saf[0]->fname);
+    char *dir = dirname(fcopy);
+    size_t newlen = strlen(dir)+100;
     char *tmp = (char*) calloc(newlen,sizeof(char));
-    snprintf(tmp,newlen,"%s/shared.pos.gz",dirname(saf[0]->fname));
+    snprintf(tmp,newlen,"%s/shared.pos.gz",dir);
     fprintf(stderr,"\t-> Generating outputfile: %s\n",tmp);
-    oldpos = gzopen(tmp,"wb");
+    if((oldpos = gzopen(tmp,"wb"))==Z_NULL){
+      fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",tmp);
+      exit(1);
+    }
     free(tmp);
+    free(fcopy);
   }
   while(1) {
     static char *curChr=NULL;
@@ -482,6 +490,10 @@ void print(int argc,char **argv)
   }
   
   args *pars = getArgs(argc,argv);
+  if(pars->saf.size()==0){
+    fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
+    exit(1);
+  }
   for(int i=0;i<pars->saf.size();i++)
     //pars->saf[0]->kind = 2; //<<must be a bug TODO check
     pars->saf[i]->kind = 2;
@@ -555,7 +567,11 @@ int fst_index(int argc,char **argv){
   args *arg = getArgs(argc,argv);
   if(!arg->outname){
     fprintf(stderr,"\t-> Must supply -fstout for doing fstindex\n");
-    return 0;
+    exit(1);
+  }
+  if(arg->saf.size()<2){
+    fprintf(stderr,"\t-> fst index needs the saf.idx files of at least 2 populations\n");
+    exit(1);
   }
 
   std::vector<persaf *> &saf =arg->saf;
@@ -574,7 +590,7 @@ int fst_index(int argc,char **argv){
   if(arg->sfsfname.size()!=choose(saf.size(),2)){
     fprintf(stderr,"\t-> You have supplied: %lu populations, that is %d pairs\n",saf.size(),choose(saf.size(),2));
     fprintf(stderr,"\t-> You therefore need to supply %d 2dsfs priors instead of:%lu\n",choose(saf.size(),2),arg->sfsfname.size());
-    exit(0);
+    exit(1);
   }
   fprintf(stderr,"\t-> IMPORTANT: please make sure that your saf files haven't been folded with -fold 1 in -doSaf in angsd\n");
   
@@ -633,7 +649,7 @@ int fst_index(int argc,char **argv){
   char buf[8]="fstv1";
   if(bgzf_write(fstbg,buf,8)!=8){
     fprintf(stderr,"\t-> Problem writing 8bytes into output file\n");
-    exit(0);
+    exit(1);
   }
   fwrite(buf,1,8,fstfp);
 #if 0
@@ -781,11 +797,11 @@ void writeAllThetas(BGZF *dat,FILE *idx,char *tmpChr,int64_t &offs,std::vector<i
     fwrite(tmpChr,1,clen,idx);
     if(sizeof(size_t)!=bgzf_write(dat,&clen,sizeof(size_t))){
       fprintf(stderr,"\t-> Problems writing theta files\n");
-      exit(0);
+      exit(1);
     }
     if(clen!=bgzf_write(dat,tmpChr,clen)){
       fprintf(stderr,"\t-> Problems writing theta files\n");
-      exit(0);
+      exit(1);
     }
 
     //write number of sites for both index and bgzf
@@ -793,13 +809,13 @@ void writeAllThetas(BGZF *dat,FILE *idx,char *tmpChr,int64_t &offs,std::vector<i
     fwrite(&tt,sizeof(size_t),1,idx);
     if(sizeof(size_t)!=bgzf_write(dat,&tt,sizeof(size_t))){
       fprintf(stderr,"\t-> Problems writing theta files\n");
-      exit(0);
+      exit(1);
     }
     //write nChr for both index and bgzf
     fwrite(&nChr,sizeof(int),1,idx);
     if(sizeof(int)!=bgzf_write(dat,&nChr,sizeof(int))){
       fprintf(stderr,"\t-> Problems writing theta files\n");
-      exit(0);
+      exit(1);
     }
     //write bgzf offset into idx
     fwrite(&offs,sizeof(int64_t),1,idx);
@@ -834,15 +850,15 @@ int saf2theta(int argc,char**argv){
   args *arg = getArgs(argc,argv);
   if(arg->outname==NULL){
     fprintf(stderr,"\t-> Must supply -outname for generating outputfiles\n");
-    return 0;
+    exit(1);
   }
   if(arg->saf.size()!=1){
     fprintf(stderr,"\t-> Must supply one, and only one saf.idx file\n");
-    return 0;
+    exit(1);
   }
   if(arg->sfsfname.size()!=1){
     fprintf(stderr,"\t-> Must supply one, and only one -sfs argument which should contain the prior\n");
-    return 0;
+    exit(1);
   }
   if(arg->nSites==0){
     int block = 4096;
@@ -887,6 +903,7 @@ int saf2theta(int argc,char**argv){
 
   char *tmpChr =NULL;
   static char *curChr=NULL;//why static?
+  size_t nThetaSites = 0;
 
   while(1) {
     int ret=readdata(arg->saf,gls,arg->nSites,arg->chooseChr,arg->start,arg->stop,posiToPrint,&curChr,arg->fl,0,0);//read nsites from data
@@ -961,6 +978,7 @@ int saf2theta(int argc,char**argv){
       theta_res[0].push_back(seq);
       //     ksprintf(&kb,"%s\t%d\t%f\t",header->target_name[pars->refId],pars->posi[i]+1,seq);
       theta_pos.push_back(posiToPrint[s]);
+      nThetaSites++;
       // fprintf(stderr,"posiToPrint[s]:%d\n",posiToPrint[s]);
       if(arg->fold==0) {
 	double pairwise=0;    //Find theta_pi the pairwise
@@ -1017,6 +1035,10 @@ int saf2theta(int argc,char**argv){
   
   fclose(theta_idx);
   bgzf_close(theta_dat);
+  if(nThetaSites==0){
+    fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");
+    exit(1);
+  }
   if(curChr){
     //  free(curChr);//<- DRAGON leak?
     curChr=NULL;
@@ -1125,6 +1147,10 @@ int main(int argc,char **argv)
   else if(!strcasecmp(*argv,"winsfs"))
   {
     args *arg = getArgs(--argc,++argv);
+    if(arg->saf.size()==0){
+      fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
+      exit(1);
+    }
     main_opt2<float>(arg);
   }
   else if(!strcasecmp(*argv,"print_header"))
@@ -1133,10 +1159,12 @@ int main(int argc,char **argv)
     bins(--argc,++argv);
   else {
     args *arg = getArgs(argc,argv);
+    if(arg->saf.size()==0){
+      fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
+      exit(1);
+    }
     if(arg->saf.size()>1)
       fprintf(stderr,"[main] Multi SFS is 'still' under development. Please report strange behaviour.\n");
-    if(!arg)
-      return 0;
 
     if(isatty(fileno(stdout))){
       fprintf(stderr,"[main] You are printing the optimized SFS to the terminal-- consider dumping it into a file, e.g.:\n");

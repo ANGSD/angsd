@@ -187,6 +187,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing realSFS options and errors"
+time ./testRealSFSArgs.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS options and errors exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing unsorted bam files"
 time ./testBamSorted.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then

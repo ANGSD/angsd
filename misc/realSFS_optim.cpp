@@ -521,6 +521,7 @@ int main_opt(args *arg){
 
   //temp used for checking pos are in sync
   setGloc(saf,nSites);
+  size_t nOptimized = 0;
   while(1) {
     int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,1,0);//read nsites from data
     int b=0;  
@@ -543,6 +544,7 @@ int main_opt(args *arg){
       continue;
     
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
+    nOptimized += gls[0]->x;
 
     //nspope; calculate number of sites for each chr
     std::vector<size_t> chrSize (chrStart.size()-1);
@@ -649,6 +651,10 @@ int main_opt(args *arg){
       if(arg->onlyOnce)
         break;
   }
+  if(nOptimized==0){
+    fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");
+    exit(1);
+  }
   delete [] fstA;
   delete [] fstB;
   delGloc(saf,nSites);
@@ -673,8 +679,10 @@ int main_opt(args *arg){
 template <typename T>
 int main_opt2(args *arg){
   fprintf(stderr,"in main_opt2 args.win: %d args.block: %lu arg->saf.size(): %lu\n\n",arg->win,arg->nSites,arg->saf.size());
-  if(arg->saf.size()==0 ||arg->win<=0)
-    return 0;
+  if(arg->saf.size()==0 ||arg->win<=0){
+    fprintf(stderr,"\t-> winsfs needs at least one saf.idx file and -win larger than 0\n");
+    exit(1);
+  }
   int chr[arg->saf.size()];
   for (int i=0; i<arg->saf.size(); ++i)
     chr[i] = arg->saf[i]->nChr;
@@ -723,6 +731,7 @@ int main_opt2(args *arg){
 
   //temp used for checking pos are in sync
   setGloc(saf,nSites);
+  size_t nOptimized = 0;
   int firstrun = 1;
   int atwin = 0;
   while(1) {
@@ -747,6 +756,7 @@ int main_opt2(args *arg){
       continue;
     
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
+    nOptimized += gls[0]->x;
 
     //nspope; calculate number of sites for each chr
     std::vector<size_t> chrSize (chrStart.size()-1);
@@ -860,6 +870,10 @@ int main_opt2(args *arg){
         break;
 
 
+  }
+  if(nOptimized==0){
+    fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");
+    exit(1);
   }
   delGloc(saf,nSites);
   destroy(gls,nSites);
