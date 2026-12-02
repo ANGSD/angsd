@@ -33,6 +33,7 @@ size_t bootnSites = 0;//nspope; number of sites changes if bootstrapping chromos
 emPars<float> *emp = NULL;
 
 double ttol = 1e-16; 
+int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
 size_t sfs_linear_index (int *bin, int *nchr, int npop, bool rev);
@@ -145,8 +146,10 @@ double like_master(int nThreads)
   normalize(emp[0].sfs,emp[0].dim);
   for(size_t i=0;i<nThreads;i++){
     int rc = pthread_create(&thd[i],NULL,like_slave<T>,(void*) i);
-    if(rc)
+    if(rc){
       fprintf(stderr,"Error creating thread\n");
+      exit(1);
+    }
     
   }
   for(int i=0;i<nThreads;i++)
@@ -173,8 +176,10 @@ template<typename T>
 void emStep_master(double *post,int nThreads){
   for(size_t i=0;i<nThreads;i++){
     int rc = pthread_create(&thd[i],NULL,emStep_slave<T>,(void*) i);
-    if(rc)
+    if(rc){
       fprintf(stderr,"Error creating thread\n");
+      exit(1);
+    }
     
   }
   for(int i=0;i<nThreads;i++)
@@ -250,10 +255,14 @@ double em(double *sfs,double tole,int maxIter,int nThreads,int dim,std::vector<M
     fprintf(stdout,"\n");
   }
 
-  double tmp[dim];
-  double expected[dim];
-  for(int i=0;i<dim;i++)
-    expected[i] = sfs[i]; 
+  //on the heap, dim can be large (101^3 for 3 pops with nChr 100)
+  std::vector<double> tmpv(dim);
+  double *tmp = &tmpv[0];
+  std::vector<double> expected(sfs,sfs+dim);
+  //the sfs and likelihood of the last whole iteration, given when interrupted
+  std::vector<double> good(sfs,sfs+dim);
+  double goodLik = oldLik;
+  nEmIter = 0;
 
   for(int it=0;SIG_COND&&it<maxIter;it++) {
     emStep_master<T>(tmp,nThreads);
@@ -272,6 +281,11 @@ double em(double *sfs,double tole,int maxIter,int nThreads,int dim,std::vector<M
     }
 
     lik = like_master<T>(nThreads);
+    if(SIG_COND==0)
+      break;
+    memcpy(&good[0],sfs,sizeof(double)*dim);
+    goodLik = lik;
+    nEmIter = it+1;
 
     fprintf(stderr,"[%d] lik=%f diff=%e sr:%e nsites_difference[%d]: %e\n",it,lik,fabs(lik-oldLik),sr2,exp_which_diff,exp_diff);
     if(verbose){
@@ -285,6 +299,10 @@ double em(double *sfs,double tole,int maxIter,int nThreads,int dim,std::vector<M
       break;
     }
     oldLik=lik;
+  }
+  if(SIG_COND==0){
+    memcpy(sfs,&good[0],sizeof(double)*dim);
+    oldLik = goodLik;
   }
   destroy<T>(emp,nThreads);
   return oldLik;
@@ -322,10 +340,12 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
   int stepMin = 1;
 
   int iter =0;
-  double expected[dim];
+  std::vector<double> expected(p,p+dim);//on the heap, dim can be large
   int lastInsta = -1;
-  for(int i=0;i<dim;i++)
-    expected[i] = p[i]; 
+  //the sfs and likelihood of the last whole iteration, given when interrupted
+  std::vector<double> good(p,p+dim);
+  double goodLik = oldLik;
+  nEmIter = 0;
 
   while(SIG_COND&&iter<maxIter){
     emStep_master<T>(p1,nThreads);
@@ -454,7 +474,15 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
       stepMax = mstep * stepMax;
     if(stepMin<0 &&alpha==stepMin)
       stepMin = mstep*stepMin;
-
+    if(SIG_COND){
+      memcpy(&good[0],p,sizeof(double)*dim);
+      goodLik = oldLik;
+      nEmIter = iter;
+    }
+  }
+  if(SIG_COND==0){
+    memcpy(p,&good[0],sizeof(double)*dim);
+    oldLik = goodLik;
   }
   destroy<T>(emp,nThreads);
   delete [] p1;
@@ -527,7 +555,9 @@ int main_opt(args *arg){
     int b=0;  
 
     //fprintf(stderr,"\t\tRET:%d gls->x:%lu\n",ret,gls[0]->x);
-    if(ret==-2&&gls[0]->x==0)//no more data in files or in chr, eith way we break;
+    //-2 is the end of a chromosome (or of -r) and -3 the end of the data. Without -r a block
+    //of -nSites sites can end at the end of a chromosome, then the next chromosome follows
+    if(gls[0]->x==0&&(ret==-3||(ret==-2&&arg->chooseChr!=NULL)))
       break;
 
     if(ret==-2&&arg->bootstrap&&arg->resample_chr)//nspope; start pos for new chrom
@@ -546,12 +576,19 @@ int main_opt(args *arg){
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
     nOptimized += gls[0]->x;
 
-    //nspope; calculate number of sites for each chr
-    std::vector<size_t> chrSize (chrStart.size()-1);
-    if(arg->bootstrap&&arg->resample_chr&&chrStart.size()>1)
-      std::adjacent_difference(++chrStart.begin(), chrStart.end(), chrSize.begin());
-    chrSize.push_back(gls[0]->x-chrStart.back());
-    std::vector<size_t> bootChr (chrStart.size(), 0);
+    //nspope; calculate the first site and the number of sites for each chr. Chromosomes
+    //without sites are left out: the end of the last chromosome is also in chrStart when
+    //there are fewer sites than nSites (-sites, or sites that are not in all pops)
+    std::vector<size_t> chrFirst;
+    std::vector<size_t> chrSize;
+    for(size_t i=0;i<chrStart.size();i++){
+      size_t end = i+1<chrStart.size()?chrStart[i+1]:gls[0]->x;
+      if(end>chrStart[i]){
+        chrFirst.push_back(chrStart[i]);
+        chrSize.push_back(end-chrStart[i]);
+      }
+    }
+    std::vector<size_t> bootChr (chrFirst.size(), 0);
   
   neverusegoto:
     if(arg->bootstrap)
@@ -570,7 +607,7 @@ int main_opt(args *arg){
 	}
       }
     }
-    if(foldremapper) { //implies 1 or 2 pops
+    if(foldremapper) {
 #if 0
       fprintf(stdout,"SFSIN");
       for(int i=0;i<ndim;i++)
@@ -579,7 +616,7 @@ int main_opt(args *arg){
 #endif
       
       //this block is debug block for validating that the input sfs gets folded correctly
-      double newtmp[ndim];
+      std::vector<double> newtmp(ndim);//on the heap, ndim can be large
       for(int i=0;i<ndim;i++)
 	newtmp[i] = 0;
       for(int i=0;i<ndim;i++){
@@ -610,7 +647,7 @@ int main_opt(args *arg){
           size_t k=0;
           for(size_t i=0;i<bootChr.size();i++)
             for(size_t j=0;j<chrSize.at(bootChr.at(i));j++)
-              bootstrap[k++] = chrStart.at(bootChr.at(i))+j;
+              bootstrap[k++] = chrFirst.at(bootChr.at(i))+j;
           std::sort(bootstrap,bootstrap+newNsites);
         }else{
 	  for(size_t i=0;i<gls[0]->x;i++)
@@ -625,6 +662,10 @@ int main_opt(args *arg){
       else
         lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
 
+      if(SIG_COND==0&&nEmIter==0){
+        fprintf(stderr,"\t-> Interrupted before the first EM iteration finished, no sfs is written\n");
+        exit(1);
+      }
       fprintf(stderr,"likelihood: %f\n",lik);
       fprintf(stderr,"------------\n");
 
@@ -636,6 +677,10 @@ int main_opt(args *arg){
           fprintf(stdout, "%f ", foldkeep[x]*gls[0]->x*sfs[x]);
       fprintf(stdout,"\n");
       fflush(stdout);
+      if(SIG_COND==0){
+        fprintf(stderr,"\t-> Interrupted: the sfs is from EM iteration %d (likelihood %f) and has not converged, it can be continued with -sfs\n",nEmIter,lik);
+        exit(1);
+      }
       //on stderr, stdout is the sfs file
       if(fstA)
         fprintf(stderr,"\t-> Fst (weighted, %s) from the 2d sfs: %f\n",fstName,sfsFst(sfs,fstA,fstB,ndim));
@@ -649,6 +694,8 @@ int main_opt(args *arg){
       if(ret==-2&&arg->chooseChr!=NULL)
         break;
       if(arg->onlyOnce)
+        break;
+      if(ret==-3)
         break;
   }
   if(nOptimized==0){
@@ -739,7 +786,9 @@ int main_opt2(args *arg){
     int b=0;  
 
     //fprintf(stderr,"\t\tRET:%d gls->x:%lu\n",ret,gls[0]->x);
-    if(ret==-2&&gls[0]->x==0)//no more data in files or in chr, eith way we break;
+    //-2 is the end of a chromosome (or of -r) and -3 the end of the data. Without -r a block
+    //of -nSites sites can end at the end of a chromosome, then the next chromosome follows
+    if(gls[0]->x==0&&(ret==-3||(ret==-2&&arg->chooseChr!=NULL)))
       break;
 
     if(ret==-2&&arg->bootstrap&&arg->resample_chr)//nspope; start pos for new chrom
@@ -758,12 +807,19 @@ int main_opt2(args *arg){
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
     nOptimized += gls[0]->x;
 
-    //nspope; calculate number of sites for each chr
-    std::vector<size_t> chrSize (chrStart.size()-1);
-    if(arg->bootstrap&&arg->resample_chr&&chrStart.size()>1)
-      std::adjacent_difference(++chrStart.begin(), chrStart.end(), chrSize.begin());
-    chrSize.push_back(gls[0]->x-chrStart.back());
-    std::vector<size_t> bootChr (chrStart.size(), 0);
+    //nspope; calculate the first site and the number of sites for each chr. Chromosomes
+    //without sites are left out: the end of the last chromosome is also in chrStart when
+    //there are fewer sites than nSites (-sites, or sites that are not in all pops)
+    std::vector<size_t> chrFirst;
+    std::vector<size_t> chrSize;
+    for(size_t i=0;i<chrStart.size();i++){
+      size_t end = i+1<chrStart.size()?chrStart[i+1]:gls[0]->x;
+      if(end>chrStart[i]){
+        chrFirst.push_back(chrStart[i]);
+        chrSize.push_back(end-chrStart[i]);
+      }
+    }
+    std::vector<size_t> bootChr (chrFirst.size(), 0);
   
   neverusegoto:
     if(arg->bootstrap)
@@ -785,7 +841,7 @@ int main_opt2(args *arg){
 	//firstrun = 0;
       }
     }
-    if(foldremapper) { //implies 1 or 2 pops
+    if(foldremapper) {
 #if 0
       fprintf(stdout,"SFSIN");
       for(int i=0;i<ndim;i++)
@@ -794,7 +850,7 @@ int main_opt2(args *arg){
 #endif
       
       //this block is debug block for validating that the input sfs gets folded correctly
-      double newtmp[ndim];
+      std::vector<double> newtmp(ndim);//on the heap, ndim can be large
       for(int i=0;i<ndim;i++)
 	newtmp[i] = 0;
       for(int i=0;i<ndim;i++){
@@ -825,7 +881,7 @@ int main_opt2(args *arg){
           size_t k=0;
           for(size_t i=0;i<bootChr.size();i++)
             for(size_t j=0;j<chrSize.at(bootChr.at(i));j++)
-              bootstrap[k++] = chrStart.at(bootChr.at(i))+j;
+              bootstrap[k++] = chrFirst.at(bootChr.at(i))+j;
           std::sort(bootstrap,bootstrap+newNsites);
         }else{
 	  for(size_t i=0;i<gls[0]->x;i++)
@@ -840,6 +896,10 @@ int main_opt2(args *arg){
       else
         lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
 
+      if(SIG_COND==0&&nEmIter==0){
+        fprintf(stderr,"\t-> Interrupted before the first EM iteration finished, no sfs is written\n");
+        exit(1);
+      }
       fprintf(stderr,"likelihood: %f\n",lik);
       fprintf(stderr,"------------\n");
 
@@ -856,6 +916,10 @@ int main_opt2(args *arg){
       }
       fprintf(stdout,"\n");
       fflush(stdout);
+      if(SIG_COND==0){
+        fprintf(stderr,"\t-> Interrupted: the sfs is from EM iteration %d (likelihood %f) and has not converged, it can be continued with -sfs\n",nEmIter,lik);
+        exit(1);
+      }
       atwin++;
       atwin = atwin % arg->win;
       if(++b<arg->bootstrap)
@@ -868,8 +932,8 @@ int main_opt2(args *arg){
         break;
       if(arg->onlyOnce)
         break;
-
-
+      if(ret==-3)
+        break;
   }
   if(nOptimized==0){
     fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");

@@ -1113,7 +1113,7 @@ int main(int argc,char **argv)
     fprintf(stderr,"\t#generate 100 bootstrap replicates of SFS by resampling contigs\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx -bootstrap 100 -resample_chr 1\n");
     fprintf(stderr, "Notes:\n");
-    fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). Bootstrap replicates are output one/line after the MLE.\n\n");
+    fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). With -bootstrap N the output is N bootstrap replicates, one per line, and not the MLE (run without -bootstrap for the MLE).\n\n");
     return 0;
   }
   ++argv;

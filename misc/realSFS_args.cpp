@@ -131,6 +131,10 @@ args * getArgs(int argc,char **argv){
     fprintf(stderr,"\t-> Cannot use -resample_chr if number of bootstrap reps is not set with -bootstrap\n");
     exit(1);
   }
+  if(p->resample_chr&&p->nSites){//the blocks of -nSites can start and end inside a chromosome
+    fprintf(stderr,"\t-> Cannot use -resample_chr with -nSites\n");
+    exit(1);
+  }
   if(p->chooseChr){
     if(p->resample_chr){//nspope; doesn't make sense to resample by chromosome when region specified
       fprintf(stderr,"\t-> Cannot use -resample_chr if region is specified with -r\n");
