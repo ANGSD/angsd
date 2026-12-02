@@ -159,10 +159,13 @@ void make_folder (size_t*& mapping, int*& weight, int*& keep, int fold, int* chr
     int bin_sum = 0;
     for(int i=0; fold && i<npop; ++i) bin_sum += bin[i];
 
+    // bins with frequency 1/2 (2*bin_sum == chr_sum) are not folded: each one
+    // is the only bin using its parameter, so it gets the weight of a whole
+    // mirror pair (2). With 1 population that is only the middle bin, but
+    // with 2 or more it is every bin on the line/plane b0+b1+... = chr_sum/2,
+    // not only the bin with 2*bin[i] == chr[i] in all populations.
     bool do_fold = fold && 2*bin_sum > chr_sum;
-    bool double_counted = fold;
-    for(int i=0; double_counted && i<npop; ++i)
-      double_counted = double_counted && 2*bin[i] == chr[i];
+    bool double_counted = fold && 2*bin_sum == chr_sum;
 
     mapping[lind] = do_fold ? sfs_linear_index(bin, chr, npop, true) : lind;
     weight[lind] = double_counted ? 2 : 1;
