@@ -10,6 +10,7 @@
 # realSFS check also exited with 0 for an unsorted saf.
 # Runs on the samples in bamlikes/ with -doSaf 1 (thetacat/ref.fa as -anc).
 # A copy of that saf with the chromosome renamed to 2 is made with text2saf.
+# safcat/input/unsorted.saf.* is an unsorted saf for check.
 #
 # ./testSafCat.sh angsd
 if [[ $# -lt 1 ]]
@@ -106,18 +107,13 @@ fails "-outnames without a value" ${RESDIR}/c1.saf.idx ${RESDIR}/c2.saf.idx -out
 fails "-P without a value" ${RESDIR}/c1.saf.idx ${RESDIR}/c2.saf.idx -outnames ${RESDIR}/bad -P
 fails "no saf files" -outnames ${RESDIR}/bad
 
-#check must exit with 1 for an unsorted saf. The first two sites are swapped;
-#text2saf doesn't check the order of the first two lines
-awk 'NR==1{first=$0; next} NR==2{print; print first; next} {print}' ${RESDIR}/c2banded.txt > ${RESDIR}/unsorted.txt
-${REALSFS} text2saf ${RESDIR}/unsorted.txt -outnames ${RESDIR}/unsorted -nchr 4 -isbanded 1 >> ${LOG} 2>&1
-if [[ -f ${RESDIR}/unsorted.saf.idx ]]; then
-	${REALSFS} check ${RESDIR}/unsorted.saf.idx >> ${LOG} 2>&1
-	e=$?
-	if [[ ${e} -ne 1 ]]; then
-		problem "check of an unsorted saf exited with ${e}, not 1"
-	fi
-else
-	echo "text2saf didn't make the unsorted saf, check of an unsorted saf not tested" >> ${LOG}
+#check must exit with 1 for an unsorted saf. safcat/input/unsorted.saf.* has
+#positions 5, 3, 7 (made with the text2saf from before 2026, which didn't check
+#the order of the first two lines)
+${REALSFS} check safcat/input/unsorted.saf.idx >> ${LOG} 2>&1
+e=$?
+if [[ ${e} -ne 1 ]]; then
+	problem "check of an unsorted saf exited with ${e}, not 1"
 fi
 
 exit ${RVAL}
