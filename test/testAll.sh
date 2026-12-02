@@ -180,6 +180,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing reading fst files"
+time ./testFstReader.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with reading fst files exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing unsorted bam files"
 time ./testBamSorted.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then

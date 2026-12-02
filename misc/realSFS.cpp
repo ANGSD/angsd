@@ -758,7 +758,8 @@ int fst(int argc,char**argv){
   else if(!strcasecmp(*argv,"stats2"))  
     fst_stat2(--argc,++argv);
   else{
-    fprintf(stderr,"unknown option: \'%s\'\n",*argv);
+    fprintf(stderr,"\t-> Unknown option: \'%s\', possible options: index print stats stats2\n",*argv);
+    exit(1);
   }
   return 0;
 }
