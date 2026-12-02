@@ -5,8 +5,12 @@
 #    three files start with safv4
 #  - crash (SIGBUS) for an index file name shorter than 3 characters
 #  - read a band longer than nChr+1 into its buffer before checking it
+#  - take a band of length 0 as the end of the data, so the values were put on
+#    the wrong positions and the last site was lost
+# It also wrote that new scaffolds will be silenced twice.
 # safreader/input/badband.saf.* has one site with nChr 2 and a band of
-# length 6 (made with the text2saf from before it checked the bands).
+# length 6, and safreader/input/zeroband.saf.* has sites 1-4 with a band of
+# length 0 at site 2 (made with the text2saf from before it checked the bands).
 # Runs on the samples in bamlikes/ with -doSaf 1 (thetacat/ref.fa as -anc).
 #
 # ./testSafReader.sh angsd
@@ -77,6 +81,18 @@ for prog in print sfs; do
 	fails "${prog} with a text file" "not a saf index file" run ${RESDIR}/text.saf.idx
 	fails "${prog} with an empty index file" "not a saf index file" run ${RESDIR}/empty.saf.idx
 	fails "${prog} with a band longer than nChr+1" "the saf file is broken" run safreader/input/badband.saf.idx
+	fails "${prog} with a band of length 0" "the saf file is broken" run safreader/input/zeroband.saf.idx
 done
+
+#the message about silencing new scaffolds must come once
+seq 1 1500 | awk '{printf "c%d\t1\t0\t-1\t-2\n", $1}' > ${RESDIR}/many.txt
+if ! ${REALSFS} text2saf ${RESDIR}/many.txt -outnames ${RESDIR}/many -nchr 2 -isbanded 0 >> ${LOG} 2>&1; then
+	problem "text2saf of 1500 chromosomes exited with an error"
+else
+	n=$(${REALSFS} ${RESDIR}/many.saf.idx 2>&1 > /dev/null | grep -c "will be silenced")
+	if [[ ${n} -ne 1 ]]; then
+		problem "realSFS of 1500 chromosomes wrote ${n} times that new scaffolds will be silenced, not once"
+	fi
+fi
 
 exit ${RVAL}

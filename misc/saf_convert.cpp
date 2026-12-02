@@ -173,6 +173,8 @@ int main_text2safv4(int argc,char **argv){
 	  text2saf_problem(atline,"no band start and length (-isbanded 1)");
 	bin_len[i] = atoi(tok);
       }
+      if(bin_len[1]==0)
+	text2saf_problem(atline,"a band of length 0, a site must have at least one value");
       if(bin_len[0]<0||bin_len[1]<0||bin_len[0]+bin_len[1]>nchr+1){
 	snprintf(msg,1024,"band start %d and length %d don't fit in the %d values of -nchr %d",bin_len[0],bin_len[1],nchr+1,nchr);
 	text2saf_problem(atline,msg);

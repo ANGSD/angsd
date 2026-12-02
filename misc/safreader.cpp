@@ -315,7 +315,8 @@ size_t iter_read(persaf *saf, T *&data, T *buffer, int *pos)
     band[1] = saf->nChr+1;
   }
   //check the band before reading it into buffer, which has room for nChr+1 values
-  if(band[0]<0 || band[1]<0 || band[0]+band[1]>(int)saf->nChr+1){
+  //a band of length 0 would be read as the end of the data (angsd never writes one)
+  if(band[0]<0 || band[1]<=0 || band[0]+band[1]>(int)saf->nChr+1){
     fprintf(stderr,"[%s] Problem with %s: band start %d and length %d don't fit in the %lu values of nChr %lu, the saf file is broken\n",__FUNCTION__,saf->fname,band[0],band[1],saf->nChr+1,saf->nChr);
     exit(1);
   }
