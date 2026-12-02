@@ -1,0 +1,82 @@
+#!/bin/bash
+# misc/safreader.cpp reads the saf files for realSFS. It used to:
+#  - segfault when given the .saf.gz or .saf.pos.gz instead of the .saf.idx,
+#    because the magic value was checked after gzip decompression, where all
+#    three files start with safv4
+#  - crash (SIGBUS) for an index file name shorter than 3 characters
+#  - read a band longer than nChr+1 into its buffer before checking it
+# safreader/input/badband.saf.* has one site with nChr 2 and a band of
+# length 6 (made with the text2saf from before it checked the bands).
+# Runs on the samples in bamlikes/ with -doSaf 1 (thetacat/ref.fa as -anc).
+#
+# ./testSafReader.sh angsd
+if [[ $# -lt 1 ]]
+then
+	echo "Must supply an angsd binary; will exit"
+	exit 1
+fi
+ANGSD=${1}
+REALSFS=$(dirname ${ANGSD})/misc/realSFS
+
+LOG=${0}.log
+rm -f ${LOG}
+
+echo "==========${0}==========" >> ${LOG}
+echo "Running test: ${0} with ${ANGSD}" >> ${LOG}
+
+RESDIR=safreader/test_results
+rm -rf ${RESDIR}
+mkdir -p ${RESDIR}
+
+RVAL=0
+
+problem(){
+	echo "--------------"
+	echo "Problem with reading saf files: $1"
+	echo "--------------"
+	cat ${LOG}
+	echo "--------------"
+	RVAL=1
+}
+
+if ! ${ANGSD} -bam bamlikes/bam.filelist -GL 1 -doSaf 1 -anc thetacat/ref.fa -out ${RESDIR}/s >> ${LOG} 2>&1; then
+	problem "-doSaf exited with an error"
+	exit 1
+fi
+
+n=$(${REALSFS} print ${RESDIR}/s.saf.idx 2>>${LOG} | wc -l | tr -d ' ')
+if [[ ${n} -ne 138 ]]; then
+	problem "realSFS print of the saf gave ${n} sites, not 138"
+fi
+
+#these must exit with 1 and say why
+fails(){
+	local what=$1 msg=$2
+	shift 2
+	"$@" > /dev/null 2> ${RESDIR}/err.txt
+	local e=$?
+	cat ${RESDIR}/err.txt >> ${LOG}
+	if [[ ${e} -ne 1 ]]; then
+		problem "${what} exited with ${e}, not 1"
+	elif ! grep -q "${msg}" ${RESDIR}/err.txt; then
+		problem "${what} doesn't say '${msg}'"
+	fi
+}
+cp ${RESDIR}/s.saf.idx ${RESDIR}/ab
+echo "not a saf file" > ${RESDIR}/text.saf.idx
+: > ${RESDIR}/empty.saf.idx
+for prog in print sfs; do
+	if [[ ${prog} == print ]]; then
+		run(){ ${REALSFS} print $@; }
+	else
+		run(){ ${REALSFS} $@; }
+	fi
+	fails "${prog} with the .saf.gz" "not a saf index file" run ${RESDIR}/s.saf.gz
+	fails "${prog} with the .saf.pos.gz" "not a saf index file" run ${RESDIR}/s.saf.pos.gz
+	fails "${prog} with an index file named ab" "not a saf index file" run ${RESDIR}/ab
+	fails "${prog} with a text file" "not a saf index file" run ${RESDIR}/text.saf.idx
+	fails "${prog} with an empty index file" "not a saf index file" run ${RESDIR}/empty.saf.idx
+	fails "${prog} with a band longer than nChr+1" "the saf file is broken" run safreader/input/badband.saf.idx
+done
+
+exit ${RVAL}

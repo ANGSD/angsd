@@ -152,6 +152,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing reading saf files"
+time ./testSafReader.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with reading saf files exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing realSFS -fold weights"
 time ./testFoldWeights.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then

@@ -47,35 +47,40 @@ void writesaf_header(FILE *fp, persaf *pp)
   }
 }
 
+/*
+  Checks the 8 byte magic value
+  - return 0 if it is old format (or not a saf file)
+  - return 1 if safv2
+  - return 2 if safv3
+  - return 3 if safv4
+*/
+static int magic_version(const char *buf)
+{
+  if(0==memcmp(buf,"safv2",6))
+    return 1;
+  else if(0==memcmp(buf,"safv3",6))
+    return 2;
+  else if(0==memcmp(buf,"safv4",6))
+    return 3;
+  else
+    return 0;
+}
+
+//version of a .saf.gz or .saf.pos.gz file (the magic value after decompression)
 int safversion(const char *fname)
 {
-  /*
-     Loads first 8bytes and checks magic value
-     - return 0 if it is old format
-     - return 1 if safv2
-     - return 2 if safv3
-     - return 3 if safv4
-  */
-
   gzFile gz=Z_NULL;
   gz = gzopen(fname,"r");
   if(gz==Z_NULL){
-    fprintf(stderr,"\t-> Problem opening file: \'%s\'",fname);
+    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",fname);
     exit(1);
   }
-  char buf[8];
-  gzread(gz,buf,8*sizeof(char));
-  //  fprintf(stderr,"\t-> Magic nr is: \'%s\'\n",buf);
+  char buf[8] = {0};
+  int n = gzread(gz,buf,8*sizeof(char));
   gzclose(gz);
-
-  if(0==strcmp(buf,"safv2"))
-    return 1;
-  else if(0==strcmp(buf,"safv3"))
-    return 2;
-  else if(0==strcmp(buf,"safv4"))
-    return 3;
-  else 
+  if(n!=8)
     return 0;
+  return magic_version(buf);
 }
 
 template <typename T>
@@ -94,6 +99,12 @@ persaf * persaf_init(char *fname, int verbose)
     fprintf(stderr, "[persaf::persaf_init] Problem opening file: \'%s\'\n", fname);
     exit(1);
   }
+  //the .saf.gz and .saf.pos.gz names are made by replacing 'idx' at the end
+  size_t flen = strlen(fname);
+  if(flen<3||strcmp(fname+flen-3,"idx")!=0){
+    fprintf(stderr, "[persaf::persaf_init] \'%s\' is not a saf index file, give the .saf.idx file\n", fname);
+    exit(1);
+  }
 
   FILE *fp = NULL;
   fp=fopen(fname,"r");
@@ -102,10 +113,14 @@ persaf * persaf_init(char *fname, int verbose)
     exit(1);
   }
 
+  //the index file isn't compressed, so check the raw bytes (a .saf.gz or
+  //.saf.pos.gz also starts with the saf magic value once it's decompressed)
   char buf[8];
-  ASSERT(fread(buf,1,8,fp)==8);
-  ret->version = safversion(fname);
-  
+  if(fread(buf,1,8,fp)!=8 || (ret->version = magic_version(buf))==0){
+    fprintf(stderr, "[persaf::persaf_init] \'%s\' is not a saf index file (or it is from an old ANGSD version, then recreate the SAF files), give the .saf.idx file\n", fname);
+    exit(1);
+  }
+
   if(verbose)
     fprintf(stderr, "[persaf::persaf_init] Version of %s is %d\n", fname, ret->version);
   if(!(ret->version==2 || ret->version==3)){
@@ -253,7 +268,7 @@ myMap::iterator iter_init(persaf *pp, char *chr, int start, int stop)
 
   //   fprintf(stderr,"first:%d\n",first);
   size_t last = it->second.nSites;
-  if(stop!=-1&&stop<=pp->ppos[last-1]){
+  if(stop!=-1&&last>0&&stop<=pp->ppos[last-1]){
     last=first;
     while(pp->ppos[last]<stop) 
       last++;
@@ -299,11 +314,16 @@ size_t iter_read(persaf *saf, T *&data, T *buffer, int *pos)
     band[0] = 0;
     band[1] = saf->nChr+1;
   }
+  //check the band before reading it into buffer, which has room for nChr+1 values
+  if(band[0]<0 || band[1]<0 || band[0]+band[1]>(int)saf->nChr+1){
+    fprintf(stderr,"[%s] Problem with %s: band start %d and length %d don't fit in the %lu values of nChr %lu, the saf file is broken\n",__FUNCTION__,saf->fname,band[0],band[1],saf->nChr+1,saf->nChr);
+    exit(1);
+  }
   //not really sure why this was set conditional of saf->kind
   ret = saf->kind!=1 ? bgzf_read(saf->saf, buffer, band[1]*sizeof(T)) : band[1];
   if(ret==0)
     return ret;
-  ASSERT(ret==band[1]*sizeof(T) && band[0]+band[1]<=saf->nChr+1);
+  ASSERT(ret==band[1]*sizeof(T));
 
   saf->at++;
   //   fprintf(stdout,"saf->at:%d ret:%d\n",saf->at,ret);
