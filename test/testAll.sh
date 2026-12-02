@@ -166,6 +166,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing realSFS dadi"
+time ./testDadi.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS dadi exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing unsorted bam files"
 time ./testBamSorted.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then
