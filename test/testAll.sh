@@ -173,6 +173,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing realSFS fst print/stats/stats2"
+time ./testFstStats.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS fst print/stats/stats2 exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing unsorted bam files"
 time ./testBamSorted.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then
