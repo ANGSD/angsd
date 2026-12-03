@@ -36,7 +36,6 @@ double ttol = 1e-16;
 int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
-size_t sfs_linear_index (int *bin, int *nchr, int npop, bool rev);
 
 // use a recursive nested loop so we don't need to rewrite this for each # of populations
 template <typename T>
@@ -47,13 +46,17 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
   size_t ss, lind;
 
   int chr[gls.size()];
-  int rbin[gls.size()];
   int bin[gls.size()];
   int stt[gls.size()];
   int len[gls.size()];
 
   for (int p = 0; p<gls.size(); ++p)
     chr[p] = gls[p]->y-1;
+  //the distance in the sfs between two values when the bin of population p goes up by 1
+  size_t stride[gls.size()];
+  stride[gls.size()-1] = 1;
+  for (int p = gls.size()-2; p>=0; --p)
+    stride[p] = stride[p+1]*(chr[p+1]+1);
   for (size_t s = from; SIG_COND && s < to; ++s)
   {
     ss = !bootstrap ? s : bootstrap[s];
@@ -68,9 +71,9 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
     double tmp = 0;
     do 
     {
+      lind = 0;
       for (int p = 0; p<gls.size(); ++p)
-        rbin[p] = stt[p] + bin[p];
-      lind = sfs_linear_index(rbin, chr, gls.size(), false);
+	lind += (stt[p] + bin[p])*stride[p];
       double tmp2 = sfs[foldremapper[lind]] * foldfactors[lind];
       for (int p=0; p<gls.size(); ++p)
 	tmp2 *= gls[p]->mat[ss][2 + bin[p]];
@@ -97,7 +100,6 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
   size_t ss, lind;
    
   int chr[gls.size()];
-  int rbin[gls.size()];
   int bin[gls.size()];
   int stt[gls.size()];
   int len[gls.size()];
@@ -106,6 +108,11 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
 
   for (int p = 0; p<gls.size(); ++p)
     chr[p] = gls[p]->y-1;
+  //the distance in the sfs between two values when the bin of population p goes up by 1
+  size_t stride[gls.size()];
+  stride[gls.size()-1] = 1;
+  for (int p = gls.size()-2; p>=0; --p)
+    stride[p] = stride[p+1]*(chr[p+1]+1);
 
   for(size_t s=start; SIG_COND && s<stop; s++)
   {
@@ -125,9 +132,9 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
     touched.clear();
     bool sorted = true;
     do {
+      lind = 0;
       for (int p = 0; p<gls.size(); ++p)
-        rbin[p] = stt[p] + bin[p];
-      lind = sfs_linear_index(rbin, chr, gls.size(), false);
+	lind += (stt[p] + bin[p])*stride[p];
 
       size_t to = foldremapper[lind];
       double tmp2 = pre[to] * foldfactors[lind];
