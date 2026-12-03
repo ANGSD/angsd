@@ -1,15 +1,18 @@
 #!/bin/bash
-# realSFS cat merges saf files with different chromosomes. It used to:
+# realSFS cat merges saf files. A chromosome can be split over several files,
+# then the parts are joined in the order of their positions. It used to:
 #  - only compare the saf version from the 3rd file on, so a v3 and a v4 file
 #    could be merged into a corrupt saf with exit 0
 #  - stop with exit 0 and a half merged saf when nChr differed
-#  - not check that the chromosomes differ, so the merged saf could not be read
+#  - write a chromosome that is in two files twice, so the merged saf could
+#    not be read
 #  - add the first name of a -b line once for every name on that line, and
 #    hang on lines longer than 10000 characters
 #  - crash when -outnames, -P or -b had no value
 # realSFS check also exited with 0 for an unsorted saf.
 # Runs on the samples in bamlikes/ with -doSaf 1 (thetacat/ref.fa as -anc).
-# A copy of that saf with the chromosome renamed to 2 is made with text2saf.
+# A copy of that saf with the chromosome renamed to 2 is made with text2saf,
+# and the sites of chromosome 1 in one saf (w) and split in two safs (a, b).
 # safcat/input/unsorted.saf.* is an unsorted saf for check.
 #
 # ./testSafCat.sh angsd
@@ -86,6 +89,23 @@ merged two -b ${RESDIR}/two.list
 { printf "${RESDIR}/c1.saf.idx"; printf '%12000s' ""; printf "${RESDIR}/c2.saf.idx\n"; } > ${RESDIR}/long.list
 merged long -b ${RESDIR}/long.list
 
+#chromosome 1 split in two: a has the first 69 sites and b the rest
+awk 'BEGIN{OFS="\t"}{printf "%s\t%s\t0\t%d", $1, $2, NF-2; for(i=3;i<=NF;i++) printf "\t%s", $i; print ""}' ${RESDIR}/c1.txt > ${RESDIR}/c1banded.txt
+head -69 ${RESDIR}/c1banded.txt > ${RESDIR}/abanded.txt
+tail -n +70 ${RESDIR}/c1banded.txt > ${RESDIR}/bbanded.txt
+for n in c1 a b; do
+	if ! ${REALSFS} text2saf ${RESDIR}/${n}banded.txt -outnames ${RESDIR}/${n/c1/w} -nchr 4 -isbanded 1 >> ${LOG} 2>&1; then
+		problem "text2saf exited with an error"
+		exit 1
+	fi
+done
+${REALSFS} print ${RESDIR}/w.saf.idx 2>>${LOG} > ${RESDIR}/expected.txt
+merged parts ${RESDIR}/a.saf.idx ${RESDIR}/b.saf.idx
+merged reversed ${RESDIR}/b.saf.idx ${RESDIR}/a.saf.idx
+cat ${RESDIR}/expected.txt ${RESDIR}/c2.txt > ${RESDIR}/expected2.txt
+mv ${RESDIR}/expected2.txt ${RESDIR}/expected.txt
+merged between ${RESDIR}/a.saf.idx ${RESDIR}/c2.saf.idx ${RESDIR}/b.saf.idx
+
 #these must exit with 1 and not write a merged saf
 fails(){
 	local what=$1
@@ -101,6 +121,7 @@ fails(){
 	fi
 }
 fails "the same chromosome twice" ${RESDIR}/c1.saf.idx ${RESDIR}/c1.saf.idx -outnames ${RESDIR}/bad
+fails "overlapping parts of a chromosome" ${RESDIR}/w.saf.idx ${RESDIR}/b.saf.idx -outnames ${RESDIR}/bad
 fails "a different nChr in the 2nd file" ${RESDIR}/c2.saf.idx ${RESDIR}/n2.saf.idx -outnames ${RESDIR}/bad
 fails "no -outnames" ${RESDIR}/c1.saf.idx ${RESDIR}/c2.saf.idx
 fails "-outnames without a value" ${RESDIR}/c1.saf.idx ${RESDIR}/c2.saf.idx -outnames
