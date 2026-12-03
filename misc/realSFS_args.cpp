@@ -110,6 +110,8 @@ args * getArgs(int argc,char **argv){
     }
     argv++;
   }
+  for(int i=0;i<p->saf.size();i++)
+    persaf_set_threads(p->saf[i],p->nThreads);
   //-seed 0: new start values and bootstrap samples every run, -seed -1: flat start values and a fixed seed
   if(p->seed==0){
     p->seed = time(NULL)^((long)getpid()<<16);
@@ -154,6 +156,7 @@ void destroy_safvec(std::vector<persaf *> &saf){
   //fprintf(stderr,"destroy &saf\n");
   for(int i=0;i<saf.size();i++)
     persaf_destroy(saf[i]);
+  persaf_threads_destroy();
 }
 
 

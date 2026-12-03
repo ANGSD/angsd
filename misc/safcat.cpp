@@ -122,6 +122,8 @@ int saf_cat(int argc,char **argv){
   }
   for(int i=0;i<saffiles.size();i++)
     saf.push_back(persaf_init<float>(saffiles[i],0));
+  for(int i=0;i<saf.size();i++)
+    persaf_set_threads(saf[i],nThreads);
 
   fprintf(stderr,"\t-> outnames: \'%s\' number of safs:%lu nThreads: %d\n",outnames,saf.size(),nThreads);
 
@@ -242,6 +244,7 @@ int saf_cat(int argc,char **argv){
 
   for(int i=0;i<saf.size();i++)
     persaf_destroy(saf[i]);
+  persaf_threads_destroy();
   for(int i=0;i<saffiles.size();i++)
     free(saffiles[i]);
   fclose(outfileSAFIDX);

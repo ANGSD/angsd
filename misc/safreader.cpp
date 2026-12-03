@@ -1,5 +1,6 @@
 #include <sys/stat.h>
 #include <htslib/bgzf.h>
+#include <htslib/thread_pool.h>
 #include <zlib.h>
 #include "safreader.h"
 #include "misc.h"
@@ -27,6 +28,46 @@ void persaf_destroy(persaf *pp)
     free(pp->fname);
     delete pp;
   }
+}
+
+static hts_tpool *persaf_pool = NULL;
+
+static void bgzf_read_threads(BGZF *fp, const char *fname)
+{
+  //htslib's reader thread stops at a read error, and a later seek then waits for it forever.
+  //A truncated file (no EOF block) is read without threads, so it gives the usual error
+  if(bgzf_check_EOF(fp)!=1)
+    return;
+  //the reader thread starts at the current block, so seek back to where we are
+  int64_t off = bgzf_tell(fp);
+  if(bgzf_thread_pool(fp, persaf_pool, 256) != 0 || bgzf_seek(fp, off, SEEK_SET) < 0){
+    fprintf(stderr,"[persaf::persaf_set_threads] Problem using threads for reading: %s\n",fname);
+    exit(1);
+  }
+}
+
+void persaf_set_threads(persaf *pp, int nThreads)
+{
+  if(pp==NULL||nThreads<2)
+    return;
+  if(persaf_pool==NULL){
+    persaf_pool = hts_tpool_init(nThreads);
+    if(persaf_pool==NULL){
+      fprintf(stderr,"[persaf::persaf_set_threads] Problem making a pool of %d threads\n",nThreads);
+      exit(1);
+    }
+  }
+  if(pp->saf)
+    bgzf_read_threads(pp->saf, pp->fname);
+  if(pp->pos)
+    bgzf_read_threads(pp->pos, pp->fname);
+}
+
+void persaf_threads_destroy()
+{
+  if(persaf_pool)
+    hts_tpool_destroy(persaf_pool);
+  persaf_pool = NULL;
 }
 
 void writesaf_header(FILE *fp, persaf *pp)

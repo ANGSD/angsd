@@ -26,4 +26,8 @@ template <typename T> size_t iter_read(persaf *saf, T *&data, T *buffer, int *po
 template <typename T> persaf* persaf_init(char *fname, int verbose);
 void writesaf_header(FILE *fp, persaf *pp);
 void persaf_destroy(persaf *pp);
+//decompress the .saf.gz and .saf.pos.gz of pp with nThreads threads (a pool shared by all saf files)
+void persaf_set_threads(persaf *pp, int nThreads);
+//free the shared pool, call after persaf_destroy of all saf files
+void persaf_threads_destroy();
 myMap::iterator iter_init(persaf*, char*, int, int);
