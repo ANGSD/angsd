@@ -84,6 +84,11 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
 }
 
 // use a recursive nested loop so we don't need to rewrite this for each # of populations
+// inner is 0 on entry and on return. A site with narrow bands only touches a
+// few values of the sfs, so only those are normalized and added to post. They
+// are summed in increasing index order, which gives the same result as
+// normalizing all of inner (adding the zeros changes nothing). A site with wide
+// bands uses all of inner, which is faster when it touches most of it
 template <typename T>
 void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t start, size_t stop, int dim, double *inner)
 {
@@ -96,6 +101,8 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
   int bin[gls.size()];
   int stt[gls.size()];
   int len[gls.size()];
+  std::vector<size_t> touched;
+  std::vector<char> seen(dim, 0);
 
   for (int p = 0; p<gls.size(); ++p)
     chr[p] = gls[p]->y-1;
@@ -111,24 +118,53 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       len[i] = gls[i]->mat[ss][1] - 1;
     }
 
-    for(int i=0; i<dim; i++)
-      inner[i] = 0;
-
+    size_t ncomb = 1;
+    for (int i = 0; i<gls.size(); ++i)
+      ncomb *= len[i]+1;
+    bool all = 2*ncomb >= dim;
+    touched.clear();
+    bool sorted = true;
     do {
       for (int p = 0; p<gls.size(); ++p)
         rbin[p] = stt[p] + bin[p];
       lind = sfs_linear_index(rbin, chr, gls.size(), false);
 
-      double tmp2 = pre[foldremapper[lind]] * foldfactors[lind];
+      size_t to = foldremapper[lind];
+      double tmp2 = pre[to] * foldfactors[lind];
       for (int i=0; i<gls.size(); ++i)
         tmp2 *= gls[i]->mat[ss][2 + bin[i]];
-      inner[foldremapper[lind]] += tmp2;
+      inner[to] += tmp2;
+      if(!all && !seen[to]){
+	seen[to] = 1;
+	if(!touched.empty() && to<touched.back())
+	  sorted = false;
+	touched.push_back(to);
+      }
     }
     while(multi_saf_loop(bin, len, gls.size()-1));
 
-    normalize(inner, dim);
-    for(int x=0; x<dim; x++)
-      post[x] += inner[x];
+    if(all){
+      double sum = 0;
+      for(int x=0; x<dim; x++)
+	sum += inner[x];
+      for(int x=0; x<dim; x++){
+	post[x] += inner[x]/sum;
+	inner[x] = 0;
+      }
+      continue;
+    }
+    //only with -fold can the touched values come out of order
+    if(!sorted)
+      std::sort(touched.begin(), touched.end());
+    double sum = 0;
+    for(size_t i=0; i<touched.size(); i++)
+      sum += inner[touched[i]];
+    for(size_t i=0; i<touched.size(); i++){
+      size_t x = touched[i];
+      post[x] += inner[x]/sum;
+      inner[x] = 0;
+      seen[x] = 0;
+    }
   }
 }
 
@@ -211,7 +247,7 @@ emPars<T> *setThreadPars(std::vector<Matrix<T> * > &gls,double *sfs,int nThreads
     temp[i].to=blockSize;
     temp[i].sfs = sfs;
     temp[i].post=new double[dim];
-    temp[i].inner=new double[dim];
+    temp[i].inner=new double[dim]();//emStep needs it to be 0
     temp[i].dim = dim;
   }
   //redo the from,to
