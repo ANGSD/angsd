@@ -46,10 +46,8 @@ static void bgzf_read_threads(BGZF *fp, const char *fname)
   }
 }
 
-void persaf_set_threads(persaf *pp, int nThreads)
+static void persaf_pool_init(int nThreads)
 {
-  if(pp==NULL||nThreads<2)
-    return;
   if(persaf_pool==NULL){
     persaf_pool = hts_tpool_init(nThreads);
     if(persaf_pool==NULL){
@@ -57,6 +55,24 @@ void persaf_set_threads(persaf *pp, int nThreads)
       exit(1);
     }
   }
+}
+
+void persaf_write_threads(BGZF *fp, const char *fname, int nThreads)
+{
+  if(fp==NULL||nThreads<2)
+    return;
+  persaf_pool_init(nThreads);
+  if(bgzf_thread_pool(fp, persaf_pool, 256) != 0){
+    fprintf(stderr,"[persaf::persaf_write_threads] Problem using threads for writing: %s\n",fname);
+    exit(1);
+  }
+}
+
+void persaf_set_threads(persaf *pp, int nThreads)
+{
+  if(pp==NULL||nThreads<2)
+    return;
+  persaf_pool_init(nThreads);
   if(pp->saf)
     bgzf_read_threads(pp->saf, pp->fname);
   if(pp->pos)

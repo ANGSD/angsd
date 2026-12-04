@@ -28,6 +28,8 @@ void writesaf_header(FILE *fp, persaf *pp);
 void persaf_destroy(persaf *pp);
 //decompress the .saf.gz and .saf.pos.gz of pp with nThreads threads (a pool shared by all saf files)
 void persaf_set_threads(persaf *pp, int nThreads);
+//compress fp, a file open for writing, with the same pool. Close fp before persaf_threads_destroy
+void persaf_write_threads(BGZF *fp, const char *fname, int nThreads);
 //free the shared pool, call after persaf_destroy of all saf files
 void persaf_threads_destroy();
 myMap::iterator iter_init(persaf*, char*, int, int);

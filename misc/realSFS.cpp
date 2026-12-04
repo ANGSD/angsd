@@ -645,6 +645,7 @@ int fst_index(int argc,char **argv){
     }
 
   BGZF *fstbg = openFileBG(arg->outname,".fst.gz");
+  persaf_write_threads(fstbg,".fst.gz",arg->nThreads);
   FILE *fstfp = openFile(arg->outname,".fst.idx");
   char buf[8]="fstv1";
   if(bgzf_write(fstbg,buf,8)!=8){
@@ -872,6 +873,7 @@ int saf2theta(int argc,char**argv){
     prior[i] = log(prior[i]);
   char buf[8] = "thetav2";
   theta_dat = aio::openFileBG(arg->outname,THETAS);
+  persaf_write_threads(theta_dat,THETAS,arg->nThreads);
   theta_idx = aio::openFile(arg->outname,THETASIDX);
   aio::bgzf_write(theta_dat,buf,8);
   fwrite(buf,1,8,theta_idx);
