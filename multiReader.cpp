@@ -279,7 +279,7 @@ multiReader::multiReader(argStruct *args_arg){
 
   
   //readers below that read through a gzFile
-  int usesGz = args->inputtype==INPUT_PILEUP||args->inputtype==INPUT_GLF||args->inputtype==INPUT_GLF3||args->inputtype==INPUT_GLF10_TEXT||args->inputtype==INPUT_BEAGLE||args->inputtype==INPUT_BEAGLE_GL;
+  int usesGz = args->inputtype==INPUT_PILEUP||args->inputtype==INPUT_GLF10_TEXT||args->inputtype==INPUT_BEAGLE||args->inputtype==INPUT_BEAGLE_GL;
   if(fname!=NULL&&usesGz){
     gz=gzopen(fname,"r");
     if(gz==Z_NULL){
@@ -293,13 +293,13 @@ multiReader::multiReader(argStruct *args_arg){
     break;
   }
   case INPUT_GLF:{
-    myglf = new glfReader(args->nInd,gz,10);
+    myglf = new glfReader(args->nInd,fname,10);
     break;
   }
   case INPUT_GLF3:{
 
     isSim = 1; //Added by FGV on 22/02/2015: GLF3 is always simulated data until a better alternative can be found
-    myglf = new glfReader(args->nInd,gz,3);
+    myglf = new glfReader(args->nInd,fname,3);
     break;
   }
   case INPUT_GLF10_TEXT:{
