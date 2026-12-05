@@ -215,6 +215,11 @@ abcSaf::abcSaf(const char *outfiles,argStruct *arguments,int inputtype){
   if(doSaf!=0){
     outfileSAF =  aio::openFileBG(outfiles,SAF);
     outfileSAFPOS =  aio::openFileBG(outfiles,SAFPOS);
+    extern int maxThreads;//-P, the saf files are compressed with threads
+    if(maxThreads>1){
+      aio::doAssert(bgzf_mt(outfileSAF,maxThreads,256)==0);
+      aio::doAssert(bgzf_mt(outfileSAFPOS,maxThreads,256)==0);
+    }
     outfileSAFIDX = aio::openFile(outfiles,SAFIDX);
     char buf[8]="safv4";
     aio::bgzf_write(outfileSAF,buf,8);

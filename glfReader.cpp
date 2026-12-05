@@ -2,21 +2,37 @@
 #include <cfloat>
 
 glfReader::~glfReader(){
+  if(fp&&bgzf_close(fp)!=0)
+    fprintf(stderr,"\t-> Problem closing glf file\n");
 }
 
-glfReader::glfReader(int &nInd_a,gzFile gz_a,int nGL_a){
+glfReader::glfReader(int &nInd_a,const char *fname,int nGL_a){
   nInd = nInd_a;
-  gz = gz_a;
   nGL = nGL_a;
   pos = 0;
+  threadsSet = 0;
   if(nGL!=10&&nGL!=3){
     fprintf(stderr,"\t-> [%s] Invalid number of GLs: %d. Will exit\n",__FILE__,nGL);
+    exit(1);
+  }
+  fp = bgzf_open(fname,"r");
+  if(fp==NULL){
+    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",fname);
     exit(1);
   }
 }
 
 
 funkyPars *glfReader::fetch(int chunkSize){
+  if(threadsSet==0){
+    threadsSet = 1;
+    extern int maxThreads;
+    //only bgzf has blocks that threads can decompress, gzip and uncompressed are read by this thread
+    if(maxThreads>1&&bgzf_compression(fp)==2&&bgzf_mt(fp,maxThreads,256)!=0){
+      fprintf(stderr,"\t-> Problem using %d threads for reading the glf file\n",maxThreads);
+      exit(1);
+    }
+  }
   const size_t siteBytes = sizeof(double)*nGL*nInd;
   funkyPars *r = funkyPars_init();
   r->likes=new double*[chunkSize];
@@ -25,18 +41,17 @@ funkyPars *glfReader::fetch(int chunkSize){
   int l;
   for(l=0;l<chunkSize;l++){
     double *lk = new double [nGL*nInd];
-    int bytesRead = gzread(gz,lk,siteBytes);
+    ssize_t bytesRead = bgzf_read(fp,lk,siteBytes);
     if(bytesRead==0){
       delete [] lk;
       break;
     }
     if(bytesRead<0){
-      int err;
-      fprintf(stderr,"\t-> Problem reading glf file: %s. Will exit\n",gzerror(gz,&err));
+      fprintf(stderr,"\t-> Problem reading glf file (corrupt or truncated). Will exit\n");
       exit(1);
     }
     if((size_t)bytesRead!=siteBytes){
-      fprintf(stderr,"\t-> glf file ends with a partial site: read %d bytes, expected %zu (-nInd %d x %d likelihoods x %zu bytes). Is the file truncated or -nInd wrong? Will exit\n",bytesRead,siteBytes,nInd,nGL,sizeof(double));
+      fprintf(stderr,"\t-> glf file ends with a partial site: read %zd bytes, expected %zu (-nInd %d x %d likelihoods x %zu bytes). Is the file truncated or -nInd wrong? Will exit\n",bytesRead,siteBytes,nInd,nGL,sizeof(double));
       exit(1);
     }
     if(nGL == 10){
