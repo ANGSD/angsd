@@ -11,6 +11,7 @@ int static z_rndu=137;
 
 int simpleRand = 2;
 int psmcOut = 0;
+int nThreads = 1;//threads for compressing the output files
 
 void mbgzf_write(BGZF* fp,const void *data,size_t length){
   if(length!=bgzf_write(fp,data,length)){
@@ -623,6 +624,10 @@ BGZF* getGz(const char*fname,const char* mode){
     fprintf(stderr,"\t-> Error opening gzFile handle for file:%s exiting\n",fname);
     exit(0);
   }
+  if(writeFile&&nThreads>1&&bgzf_mt(fp,nThreads,256)!=0){
+    fprintf(stderr,"\t-> Problem using %d threads for writing: %s\n",nThreads,fname);
+    exit(1);
+  }
   return fp;
 }
 
@@ -727,6 +732,7 @@ int main(int argc,char **argv){
     else if(strcasecmp(*argv,"-simpleRand")==0) simpleRand=atoi(*++argv); 
     else if(strcasecmp(*argv,"-nind")==0) nind=atoi(*++argv); 
     else if(strcasecmp(*argv,"-do_seq_glf")==0) do_seq_glf=atoi(*++argv); 
+    else if(strcasecmp(*argv,"-P")==0) nThreads=atoi(*++argv); 
     else{
       fprintf(stderr,"Unknown arg:%s\n",*argv);
       return 0;
@@ -739,7 +745,7 @@ int main(int argc,char **argv){
     srand48(seed);
   if(inS==NULL||prefix==NULL){
     fprintf(stderr,"Probs with args, supply -in -out\n");
-    fprintf(stderr,"also -err -depth -depthFile -singleOut -regLen -printSNP -nind -onlyPoly -seed -pileup -Nsites -psmc -simpleRand -do_seq_glf -simHap\n");
+    fprintf(stderr,"also -err -depth -depthFile -singleOut -regLen -printSNP -nind -onlyPoly -seed -pileup -Nsites -psmc -simpleRand -do_seq_glf -simHap -P\n");
     return 0;
   }
   // If no region length provided, then only print SNPs
