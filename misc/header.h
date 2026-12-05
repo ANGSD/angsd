@@ -17,6 +17,7 @@ typedef struct{
   size_t sumBand;
   int64_t pos;
   int64_t saf;
+  int file;//which of the saf files of a population holds this chromosome (persaf::safs and persaf::poss)
 }datum;
 
 typedef std::map<char*,datum,ltstr> myMap;

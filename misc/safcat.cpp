@@ -148,6 +148,7 @@ int saf_cat(int argc,char **argv){
       cp.first = cp.last = -1;
       if(it->second.nSites>0){
 	int *ppos = new int[it->second.nSites];
+	persaf_select(saf[i],it->second);
 	my_bgzf_seek(saf[i]->pos,it->second.pos,SEEK_SET);
 	my_bgzf_read(saf[i]->pos,ppos,sizeof(int)*it->second.nSites);
 	cp.first = ppos[0];
@@ -204,6 +205,7 @@ int saf_cat(int argc,char **argv){
       persaf *in = saf[cps[p].file];
       datum *d = cps[p].d;
       int *ppos = new int[d->nSites];
+      persaf_select(in,*d);
       my_bgzf_seek(in->pos,d->pos,SEEK_SET);
       my_bgzf_seek(in->saf,d->saf,SEEK_SET);
       my_bgzf_read(in->pos,ppos,sizeof(int)*d->nSites);
@@ -269,6 +271,7 @@ int saf_check(int argc,char **argv) {
   int nbad = 0;
   for(myMap::iterator it=pars->saf[0]->mm.begin();it!=pars->saf[0]->mm.end();++it){
     int *ppos = new int[it->second.nSites];
+    persaf_select(pars->saf[0],it->second);
     my_bgzf_seek(pars->saf[0]->pos,it->second.pos,SEEK_SET);
     my_bgzf_read(pars->saf[0]->pos,ppos,sizeof(int)*it->second.nSites);
     for(int i=1;i<it->second.nSites;i++){

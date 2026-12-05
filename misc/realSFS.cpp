@@ -371,6 +371,11 @@ int print_multi(args *arg)
   FILE **oldfp = NULL;
   gzFile oldpos = Z_NULL;
   if(arg->oldout){
+    for(int i=0;i<saf.size();i++)
+      if(saf[i]->fnames.size()!=1||strcmp(saf[i]->fname,saf[i]->fnames[0])!=0){
+        fprintf(stderr,"\t-> -oldout needs one .saf.idx file per population, not a list (%s)\n",saf[i]->fname);
+        exit(1);
+      }
     oldfp = new FILE*[saf.size()];
     for(int i=0;i<saf.size();i++){
       size_t newlen = strlen(saf[i]->fname)+100;
@@ -1076,6 +1081,9 @@ int main(int argc,char **argv)
     fprintf(stderr, "Usage:\n"); 
     fprintf(stderr, "\trealSFS [options] deme1.saf.idx [deme2.saf.idx ...]\t(calculates [multi-]SFS)\n");
     fprintf(stderr, "\trealSFS subcommand\t\t\t\t\t(displays usage for subcommands)\n");
+    fprintf(stderr, "\tA population can be given as several saf files, eg. one per chromosome, as a comma separated list\n");
+    fprintf(stderr, "\t(chr1.saf.idx,chr2.saf.idx) or a text file with one .saf.idx file per line. They are read as one\n");
+    fprintf(stderr, "\tsaf file, every chromosome must be in only one of them (join the parts of a split chromosome with realSFS cat)\n");
     fprintf(stderr, "Options:\n");
     fprintf(stderr, "\t-r chrom[:start-end]\t(use only sites in specified region)\n");
     fprintf(stderr, "\t-sites ?\t\t(use only these sites, see 'Notes')\n");
@@ -1108,6 +1116,8 @@ int main(int argc,char **argv)
     fprintf(stderr,"\t./realSFS deme.saf.idx -r chr22\n\n");
     fprintf(stderr,"\t#two-dimensional SFS for all of chromosome 22\n");
     fprintf(stderr,"\t./realSFS deme1.saf.idx deme2.saf.idx -r chr22\n\n");
+    fprintf(stderr,"\t#two-dimensional SFS from one saf file per chromosome, deme1.list has a .saf.idx file on each line\n");
+    fprintf(stderr,"\t./realSFS deme1.list deme2.list\n\n");
     fprintf(stderr,"\t#estimate the SFS for the first 500Mb (including multiple chromosomes)\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx -nsites 500000000\n\n");
     fprintf(stderr,"\t#estimate the SFS for a specified region (e.g. around a gene)\n");
