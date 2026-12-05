@@ -70,33 +70,35 @@ splitgl: splitgl.c
 scounts: scounts.cpp
 	$(CXX) $(FLAGS) scounts.cpp -lz -o scounts
 
+SAFH = safreader.h header.h realSFS_args.h
+
 safreader.o: safreader.cpp safreader.h header.h
 	$(CXX) $(FLAGS) -c safreader.cpp 
 
-fstreader.o: fstreader.cpp fstreader.h header.h
+fstreader.o: fstreader.cpp fstreader.h $(SAFH)
 	$(CXX) $(FLAGS) -c fstreader.cpp 
 
-safstat.o: safstat.cpp safstat.h 
+safstat.o: safstat.cpp safstat.h $(SAFH)
 	$(CXX) $(FLAGS) -c safstat.cpp 
 
 psmcreader.o: psmcreader.cpp psmcreader.h header.h
 	$(CXX) $(FLAGS) -c psmcreader.cpp 
 
-realSFS_args.o: realSFS_args.cpp realSFS_args.h safreader.o
+realSFS_args.o: realSFS_args.cpp realSFS_args.h safreader.o $(SAFH)
 	$(CXX) $(FLAGS) -c realSFS_args.cpp 
-safcat.o: safcat.cpp safcat.h
+safcat.o: safcat.cpp safcat.h $(SAFH)
 	$(CXX) $(FLAGS) -c safcat.cpp
 
 saf_convert.o: saf_convert.cpp saf_convert.h header.h safcat.h
 	$(CXX) $(FLAGS) -c saf_convert.cpp
 
-realSFS_optim.o: realSFS_optim.cpp realSFS_optim.h realSFS_args.o multisafreader.hpp Matrix.hpp realSFS_shared.o
+realSFS_optim.o: realSFS_optim.cpp realSFS_optim.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp realSFS_shared.o
 	$(CXX) $(FLAGS) -c realSFS_optim.cpp 
 
-realSFS_dadi.o: realSFS_dadi.cpp realSFS_dadi.h realSFS_args.o multisafreader.hpp Matrix.hpp
+realSFS_dadi.o: realSFS_dadi.cpp realSFS_dadi.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp
 	$(CXX) $(FLAGS) -c realSFS_dadi.cpp 
 
-realSFS_shared.o: realSFS_shared.cpp realSFS_shared.h 
+realSFS_shared.o: realSFS_shared.cpp realSFS_shared.h $(SAFH)
 	$(CXX) $(FLAGS) -c realSFS_shared.cpp 
 
 header.o: header.cpp header.h
@@ -117,7 +119,7 @@ msHOT2glf: msHOT2glf.c
 multisafreader.hpp: Matrix.hpp realSFS_shared.o 
 
 
-realSFS: realSFS.cpp safreader.o keep.hpp safstat.o realSFS_args.o header.o fstreader.o safcat.o multisafreader.hpp realSFS_optim.o realSFS_shared.o realSFS_dadi.o saf_convert.o
+realSFS: realSFS.cpp $(SAFH) safreader.o keep.hpp safstat.o realSFS_args.o header.o fstreader.o safcat.o multisafreader.hpp realSFS_optim.o realSFS_shared.o realSFS_dadi.o saf_convert.o
 	$(CXX) $(FLAGS) realSFS.cpp -o realSFS  safreader.o realSFS_args.o safstat.o fstreader.o header.o safcat.o realSFS_optim.o realSFS_shared.o ../prep_sites.o ../aio.o ../analysisFunction.o ../chisquare.o realSFS_dadi.o saf_convert.o $(LIBS) -lz -lpthread
 
 hmm_psmc.o: hmm_psmc.cpp hmm_psmc.h compute.c

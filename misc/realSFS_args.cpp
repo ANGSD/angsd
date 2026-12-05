@@ -3,6 +3,15 @@
 #include <unistd.h>
 #include "realSFS_args.h"
 
+//the value after an option, exits if there is none
+static char *argval(char **&argv){
+  if(argv[1]==NULL){
+    fprintf(stderr,"\t-> Option %s needs a value\n",argv[0]);
+    exit(1);
+  }
+  return *(++argv);
+}
+
 args * getArgs(int argc,char **argv){
   args *p = new args;
   p->verbose =0;
@@ -34,72 +43,75 @@ args * getArgs(int argc,char **argv){
   while(*argv){
     //    fprintf(stderr,"%s\n",*argv);
     if(!strcasecmp(*argv,"-tole"))
-      p->tole = atof(*(++argv));
+      p->tole = atof(argval(argv));
     else  if(!strcasecmp(*argv,"-P"))
-      p->nThreads = atoi(*(++argv));
+      p->nThreads = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-cores"))
-      p->nThreads = atoi(*(++argv));
+      p->nThreads = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-v"))
-       p->verbose = atoi(*(++argv));
+       p->verbose = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-win"))
-      p->win = atoi(*(++argv));
+      p->win = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-type"))
-      p->type = atoi(*(++argv));
+      p->type = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-fold"))
-      p->fold = atoi(*(++argv));  
+      p->fold = atoi(argval(argv));  
     else  if(!strcasecmp(*argv,"-remapping"))
-      p->remapping = atoi(*(++argv));  
+      p->remapping = atoi(argval(argv));  
     else  if(!strcasecmp(*argv,"-ref"))
-      p->ref = strdup(*(++argv));  
+      p->ref = strdup(argval(argv));  
     else  if(!strcasecmp(*argv,"-anc"))
-      p->anc = strdup(*(++argv));  
+      p->anc = strdup(argval(argv));  
     else  if(!strcasecmp(*argv,"-step"))
-      p->step = atoi(*(++argv));
+      p->step = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-bootstrap"))
-      p->bootstrap = atoi(*(++argv));
+      p->bootstrap = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-resample_chr"))
-      p->resample_chr = atoi(*(++argv));
+      p->resample_chr = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-banded"))
-      p->banded = atoi(*(++argv));
+      p->banded = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-maxiter"))
-      p->maxIter = atoi(*(++argv));
+      p->maxIter = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-niter"))
-      p->maxIter = atoi(*(++argv));
+      p->maxIter = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-oldout"))
-      p->oldout = atoi(*(++argv));
+      p->oldout = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-nsites"))
-      p->nSites = atol(*(++argv));
+      p->nSites = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-block"))
-      p->nSites = atol(*(++argv));
+      p->nSites = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-m"))
-      p->emAccl = atoi(*(++argv));
+      p->emAccl = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-emaccl"))
-      p->emAccl = atoi(*(++argv));
+      p->emAccl = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-seed"))
-      p->seed = atol(*(++argv));
+      p->seed = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-onlyonce"))
-      p->onlyOnce = atoi(*(++argv));
+      p->onlyOnce = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-r")){
-      p->chooseChr = get_region(*(++argv),p->start,p->stop);
-      if(!p->chooseChr)
-        return NULL;
+      p->chooseChr = get_region(argval(argv),p->start,p->stop);
     }
     else  if(!strcasecmp(*argv,"-whichFst"))
-      p->whichFst = atoi(*(++argv));
+      p->whichFst = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-sfs")){
-      p->sfsfname.push_back(strdup(*(++argv)));
+      p->sfsfname.push_back(strdup(argval(argv)));
     }
     else  if((!strcasecmp(*argv,"-fstout"))||(!strcasecmp(*argv,"-outname"))){
-      p->outname = strdup(*(++argv));
+      p->outname = strdup(argval(argv));
     }else  if(!strcasecmp(*argv,"-sites")){
-      p->fl = filt_read(*(++argv));
+      p->fl = filt_read(argval(argv));
     }
-    else{
+    else if((*argv)[0]=='-'){
+      fprintf(stderr,"\t-> Unknown option: \'%s\'\n",*argv);
+      exit(1);
+    }else{
       p->saf.push_back(persaf_init<float>(*argv,1));
       //   fprintf(stderr,"toKeep:%p\n",p->saf[p->saf.size()-1]->toKeep);
     }
     argv++;
   }
+  for(int i=0;i<p->saf.size();i++)
+    persaf_set_threads(p->saf[i],p->nThreads);
   //-seed 0: new start values and bootstrap samples every run, -seed -1: flat start values and a fixed seed
   if(p->seed==0){
     p->seed = time(NULL)^((long)getpid()<<16);
@@ -114,22 +126,26 @@ args * getArgs(int argc,char **argv){
 
   if((p->win==-1 &&p->step!=-1) || (p->win!=-1&&p->step==-1)){
     fprintf(stderr,"\t-> Both -win and -step must be supplied for sliding window analysis\n");
-    exit(0);
+    exit(1);
 
   }
   if(!p->bootstrap&&p->resample_chr){//nspope; can't resample without setting bootstrap reps
     fprintf(stderr,"\t-> Cannot use -resample_chr if number of bootstrap reps is not set with -bootstrap\n");
-    exit(0);
+    exit(1);
+  }
+  if(p->resample_chr&&p->nSites){//the blocks of -nSites can start and end inside a chromosome
+    fprintf(stderr,"\t-> Cannot use -resample_chr with -nSites\n");
+    exit(1);
   }
   if(p->chooseChr){
     if(p->resample_chr){//nspope; doesn't make sense to resample by chromosome when region specified
       fprintf(stderr,"\t-> Cannot use -resample_chr if region is specified with -r\n");
-      exit(0);
+      exit(1);
     }
     for(int i=0;i<p->saf.size();i++)
       if(p->saf[i]->mm.find(p->chooseChr)==p->saf[i]->mm.end()){
 	fprintf(stderr,"\t-> Problem finding chromosome: \'%s\' in saffile:%s\n",p->chooseChr,p->saf[i]->fname);
-	exit(0);
+	exit(1);
       }
   }
   return p;
@@ -140,6 +156,7 @@ void destroy_safvec(std::vector<persaf *> &saf){
   //fprintf(stderr,"destroy &saf\n");
   for(int i=0;i<saf.size();i++)
     persaf_destroy(saf[i]);
+  persaf_threads_destroy();
 }
 
 

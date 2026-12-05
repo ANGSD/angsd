@@ -15,7 +15,7 @@ int choose(int n,int m){
     return 3;
   else{
     fprintf(stderr,"\t-> For computing the pairwise fst, the recommended approach is to do these pairwise for each population rather than one joint.\n\t-> If not only the sites that are shared among all populations will be used\n");
-    exit(0);
+    exit(1);
   }
   return -1;
 }
@@ -47,8 +47,9 @@ void reynoldFst(int sfs1,int sfs2,double **aMat,double **bMat){
       double alpha1 = 1 - (p1*p1 + q1*q1);
       double alpha2 = 1 - (p2*p2 + q2*q2);
       
-      double al =  0.5 * ( pow(p1-p2,2.0) + pow(q1-q2,2)) - (sfs1+sfs2) *  (sfs1*alpha1 + sfs2*alpha2) / (4*sfs1*sfs2*(sfs1+sfs2-1));
-      double bal = 0.5 * ( pow(p1-p2,2) + pow(q1-q2,2)) + (4*sfs1*sfs2-sfs1-sfs2)*(sfs1*alpha1 + sfs2*alpha2) / (4*sfs1*sfs2*(sfs1+sfs2-1));
+      //4.0 so the denominator is not an int, which overflows for more than 645 chromosomes
+      double al =  0.5 * ( pow(p1-p2,2.0) + pow(q1-q2,2)) - (sfs1+sfs2) *  (sfs1*alpha1 + sfs2*alpha2) / (4.0*sfs1*sfs2*(sfs1+sfs2-1));
+      double bal = 0.5 * ( pow(p1-p2,2) + pow(q1-q2,2)) + (4.0*sfs1*sfs2-sfs1-sfs2)*(sfs1*alpha1 + sfs2*alpha2) / (4.0*sfs1*sfs2*(sfs1+sfs2-1));
       (*aMat)[at] = al;
       (*bMat)[at] = bal;
       //      fprintf(stderr,"p1:%f p2:%f q1:%f q2:%f alhpa1:%f alpha:%f al:%f bal:%f\n",p1,p2,q1,q2,alpha1,alpha2,al,bal);
@@ -79,7 +80,7 @@ void calcCoef(int sfs1,int sfs2,double **aMat,double **bMat,int whichFst){
     bhatiaFst(sfs1,sfs2,aMat,bMat);
   else{
     fprintf(stderr,"\t-> Fst option is not implemented\n");
-    exit(0);
+    exit(1);
   }
 
 }
@@ -168,7 +169,7 @@ int fst_print(int argc,char **argv){
       it = pf->mm.find(pars->chooseChr);
       if(it==pf->mm.end()){
 	fprintf(stderr,"\t-> Problem finding chr: \"%s\"\n",pars->chooseChr);
-	break;
+	exit(1);
       }
       if(it->second.nSites==0){
 	fprintf(stderr,"\t-> No data for chr: \"%s\"\n",pars->chooseChr);
@@ -192,18 +193,16 @@ int fst_print(int argc,char **argv){
 
     size_t first=0;
     if(pars->start!=-1)
-      while(ppos[first]<pars->start) 
+      while(first<it->second.nSites&&ppos[first]<pars->start) 
 	first++;
     
     size_t last=it->second.nSites;
 
     if(pars->stop!=-1&&pars->stop<=ppos[last-1]){
       last=first;
-      while(ppos[last]<pars->stop) 
+      while(last<it->second.nSites&&ppos[last]<pars->stop) 
 	last++;
     }
-
-    fprintf(stderr,"pars->stop:%d ppos:%d first:%lu last:%lu\n",pars->stop,ppos[last-1],first,last);
 
     for(size_t s=first;s<last;s++){
       fprintf(stdout,"%s\t%d",it->first,ppos[s]+1);
@@ -229,20 +228,28 @@ int fst_print(int argc,char **argv){
 }
 
 int fst_stat2(int argc,char **argv){
-  int pS,pE;//physical start,physical end
-  int begI,endI;//position in array for pS, pE;
+  int pS,pE;//physical start and end (1-based) of the window [pS,pE)
+  int begI,endI;//the sites in the window are [begI,endI)
   
   char *bname = *argv;
   fprintf(stderr,"\t-> Assuming idxname:%s\n",bname);
   perfst *pf = perfst_init(bname);
   args *pars = getArgs(--argc,++argv);
   fprintf(stderr,"win:%d step:%d\n",pars->win,pars->step);
+  if(pars->win<=0||pars->step<=0){
+    fprintf(stderr,"\t-> fst stats2 needs -win and -step larger than 0\n");
+    exit(1);
+  }
+  if(pars->type<0||pars->type>2){
+    fprintf(stderr,"\t-> -type must be 0, 1 or 2\n");
+    exit(1);
+  }
   int *ppos = NULL;
-  int chs = choose((int)pf->names.size(),2);
+  int npop = pf->names.size();
+  int chs = choose(npop,2);
   // fprintf(stderr,"choose:%d \n",chs);
   double **ares = new double*[chs];
   double **bres = new double*[chs];
-  double unweight[chs];
   double wa[chs];
   double wb[chs];
   size_t nObs =0;
@@ -250,8 +257,8 @@ int fst_stat2(int argc,char **argv){
 
   //print header
   fprintf(stdout,"region\tchr\tmidPos\tNsites");
-  for(int c1=0;c1<chs-1;c1++)
-    for(int c2=c1+1;c2<chs;c2++)
+  for(int c1=0;c1<npop-1;c1++)
+    for(int c2=c1+1;c2<npop;c2++)
       fprintf(stdout,"\tFst%d%d",c1,c2);
   if(chs==3)
     fprintf(stdout,"\tPBS0\tPBS1\tPBS2");
@@ -263,8 +270,8 @@ int fst_stat2(int argc,char **argv){
     if(pars->chooseChr!=NULL){
       it = pf->mm.find(pars->chooseChr);
       if(it==pf->mm.end()){
-	fprintf(stderr,"Problem finding chr: %s\n",pars->chooseChr);
-	break;
+	fprintf(stderr,"\t-> Problem finding chr: \"%s\"\n",pars->chooseChr);
+	exit(1);
       }
     }
     fprintf(stderr,"nSites:%lu\n",it->second.nSites);
@@ -272,90 +279,83 @@ int fst_stat2(int argc,char **argv){
       break;
     else if(it->second.nSites==0&&pars->chooseChr==NULL)
       continue;
+    int nSites = it->second.nSites;
     my_bgzf_seek(pf->fp,it->second.off,SEEK_SET);
-    ppos = new int[it->second.nSites];
+    ppos = new int[nSites];
     
-    my_bgzf_read(pf->fp,ppos,sizeof(int)*it->second.nSites);
-    for(int i=0;i<it->second.nSites;i++)//what? why? dragon!
+    my_bgzf_read(pf->fp,ppos,sizeof(int)*nSites);
+    for(int i=0;i<nSites;i++)//the positions are 0-based in the file, here 1-based
       ppos[i]++;
 
-    for(int i=0;i<choose((int)pf->names.size(),2);i++){
-      ares[i] = new double[it->second.nSites];
-      bres[i] = new double[it->second.nSites];
-      my_bgzf_read(pf->fp,ares[i],sizeof(double)*it->second.nSites);
-      my_bgzf_read(pf->fp,bres[i],sizeof(double)*it->second.nSites);
+    for(int i=0;i<chs;i++){
+      ares[i] = new double[nSites];
+      bres[i] = new double[nSites];
+      my_bgzf_read(pf->fp,ares[i],sizeof(double)*nSites);
+      my_bgzf_read(pf->fp,bres[i],sizeof(double)*nSites);
     }
     
+    //the first and last position (1-based) to use, pars->start is 0-based
+    int firstP = pars->start!=-1?pars->start+1:ppos[0];
+    int lastP = ppos[nSites-1];
+    if(pars->stop!=-1&&pars->stop<lastP)
+      lastP = pars->stop;
 
     if(pars->type==0)
-      pS = ((pars->start!=-1?pars->start:ppos[0])/pars->step)*pars->step +pars->step;
+      pS = (firstP/pars->step)*pars->step +pars->step;
     else if(pars->type==1)
-      pS = (pars->start!=-1?pars->start:ppos[0]);
-    else if(pars->type==2)
+      pS = firstP;
+    else
       pS = 1;
     pE = pS+pars->win;
     begI=endI=0;
 
-    //fprintf(stderr,"ps:%d\n",pS);exit(0);
-    if(pE>(pars->stop!=-1?pars->stop:ppos[it->second.nSites-1])){
-    fprintf(stderr,"end of dataset is before end of window: end of window:%d last position in chr:%d\n",pE,ppos[it->second.nSites-1]);
-    //    return str;
-  }
+    if(pE-1>lastP)
+      fprintf(stderr,"end of dataset is before end of window: end of window:%d last position in chr:%d\n",pE-1,lastP);
 
-  while(ppos[begI]<pS) begI++;
-  
-  endI=begI;
-  while(endI<it->second.nSites &&ppos[endI]<pE) endI++;
+    while(1){
+      while(begI<nSites&&(ppos[begI]<pS||ppos[begI]<firstP))
+	begI++;
+      if(endI<begI)
+	endI=begI;
+      while(endI<nSites&&ppos[endI]<pE&&ppos[endI]<=lastP)
+	endI++;
 
-  //fprintf(stderr,"begI:%d endI:%d\n",begI,endI);
+      for(int i=0;i<chs;i++)
+	wa[i] = wb[i] =0.0;
+      nObs=0;
 
-  while(1){
-    for(int i=0;i<chs;i++)
-      unweight[i] = wa[i] = wb[i] =0.0;
-    nObs=0;
-
-    for(int s=begI;s<endI;s++){
-#if 0
-      fprintf(stdout,"%s\t%d",it->first,ppos[s]+1);
-      for(int i=0;i<choose(pf->names.size(),2);i++)
-	fprintf(stdout,"\t%f\t%f",ares[i][s],bres[i][s]);
-      fprintf(stdout,"\n");
-#endif
-      for(int i=0;i<choose((int)pf->names.size(),2);i++){
-	if(std::isnan(ares[i][s])||std::isnan(ares[i][s]))
-	  continue;
-	unweight[i] += ares[i][s]/bres[i][s];
-	wa[i] += ares[i][s];
-	wb[i] += bres[i][s];
+      for(int s=begI;s<endI;s++){
+	for(int i=0;i<chs;i++){
+	  if(std::isnan(ares[i][s])||std::isnan(bres[i][s]))
+	    continue;
+	  wa[i] += ares[i][s];
+	  wb[i] += bres[i][s];
+	}
+	nObs++;
       }
-      nObs++;
-    }
-    if(nObs>0)
-      fprintf(stdout,"(%d,%d)(%d,%d)(%d,%d)\t%s\t%d\t%d",begI,endI-1,ppos[begI],ppos[endI-1],pS,pE,it->first,pS+(pE-pS)/2,endI-begI+1);
-    double fstW[chs];
-    for(int i=0;nObs>0&&i<chs;i++){
-      fstW[i] = wa[i]/wb[i];
-      //      fprintf(stdout,"\t%f\t%f",unweight[i]/(1.0*nObs),fstW[i]);
-      fprintf(stdout,"\t%f",fstW[i]);
-    }
-    if(nObs>0&&chs==3){
-      //if chr==3 then we have 3pops and we will also calculate pbs statistics
-      calcpbs(fstW);//<- NOTE: the pbs values will replace the fstW values
-      for(int i=0;i<3;i++)
-	fprintf(stdout,"\t%f",fstW[i]);
-    }
-    if(nObs>0)
-      fprintf(stdout,"\n");
+      if(nObs>0){
+	fprintf(stdout,"(%d,%d)(%d,%d)(%d,%d)\t%s\t%d\t%d",begI,endI-1,ppos[begI],ppos[endI-1],pS,pE,it->first,pS+(pE-pS)/2,endI-begI);
+	double fstW[chs];
+	for(int i=0;i<chs;i++){
+	  fstW[i] = wa[i]/wb[i];
+	  fprintf(stdout,"\t%f",fstW[i]);
+	}
+	if(chs==3){
+	  //if chr==3 then we have 3pops and we will also calculate pbs statistics
+	  calcpbs(fstW);//<- NOTE: the pbs values will replace the fstW values
+	  for(int i=0;i<3;i++)
+	    fprintf(stdout,"\t%f",fstW[i]);
+	}
+	fprintf(stdout,"\n");
+      }
 
-    pS += pars->step;
-    pE =pS+pars->win;
-    if(pE>(pars->stop!=-1?pars->stop:ppos[it->second.nSites-1]))
-      break;
-    
-    while(ppos[begI]<pS) begI++;
-    while(ppos[endI]<pE) endI++;
-  }
-  for(int i=0;i<choose((int)pf->names.size(),2);i++){
+      pS += pars->step;
+      pE =pS+pars->win;
+      //the window is [pS,pE), so the last window ends at lastP
+      if(pE-1>lastP)
+	break;
+    }
+    for(int i=0;i<chs;i++){
       delete [] ares[i];
       delete [] bres[i];
     }
@@ -398,8 +398,8 @@ int fst_stat(int argc,char **argv){
     if(pars->chooseChr!=NULL){
       it = pf->mm.find(pars->chooseChr);
       if(it==pf->mm.end()){
-	fprintf(stderr,"Problem finding chr: %s\n",pars->chooseChr);
-	break;
+	fprintf(stderr,"\t-> Problem finding chr: \"%s\"\n",pars->chooseChr);
+	exit(1);
       }
     }
     if(it->second.nSites==0)
@@ -419,15 +419,14 @@ int fst_stat(int argc,char **argv){
 
     size_t first=0;
     if(pars->start!=-1)
-      while(ppos[first]<pars->start) 
+      while(first<it->second.nSites&&ppos[first]<pars->start) 
 	first++;
     
     size_t last=it->second.nSites;
 
     if(pars->stop!=-1&&pars->stop<=ppos[last-1]){
       last=first;
-      
-      while(ppos[last]<pars->stop) 
+      while(last<it->second.nSites&&ppos[last]<pars->stop) 
 	last++;
     }
 
@@ -441,7 +440,7 @@ int fst_stat(int argc,char **argv){
       fprintf(stdout,"\n");
 #endif
       for(int i=0;i<choose((int)pf->names.size(),2);i++){
-	if(std::isnan(ares[i][s])||std::isnan(ares[i][s]))
+	if(std::isnan(ares[i][s])||std::isnan(bres[i][s]))
 	  continue;
 	
 	if(bres[i][s]!=0){

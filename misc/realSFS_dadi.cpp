@@ -26,11 +26,11 @@ int whichmax(double *ary,int len){
 }
 
 
-void printFastaFlank(FILE *fp,char *fasta,int center){
-  if(fasta)
-    fprintf(fp,"%c%c%c\t",fasta[center-1],fasta[center],fasta[center+1]);
-  else
-    fprintf(fp,"NNN\t");
+//the base before, at and after center (0-based), N outside the sequence
+void printFastaFlank(FILE *fp,char *fasta,int fasta_l,int center){
+  for(int i=center-1;i<=center+1;i++)
+    fprintf(fp,"%c",(fasta&&i>=0&&i<fasta_l)?fasta[i]:'N');
+  fprintf(fp,"\t");
 }
 
 template <typename T>
@@ -41,17 +41,18 @@ void print_dadi(std::vector<double *> &priors,std::vector<Matrix<T> *> &gls,int 
     return;
 
   int npop = priors.size();
-  if(ref_l>0&&posiToPrint[gls[0]->x-1]>ref_l-1){
-    fprintf(stderr,"\t-> Looks like position ofseqdata is larger than reference fasta\n");
-    exit(0);
+  if(ref&&posiToPrint[gls[0]->x-1]>ref_l-1){
+    fprintf(stderr,"\t-> Position %d on chromosome %s is after the end of the -ref fasta (length %d)\n",posiToPrint[gls[0]->x-1]+1,curChr,ref_l);
+    exit(1);
   }
-  if(anc_l>0&&posiToPrint[gls[0]->x-1]>anc_l-1){
-    fprintf(stderr,"\t-> Looks like position ofseqdata is larger than reference fasta\n");
-    exit(0);
+  if(anc&&posiToPrint[gls[0]->x-1]>anc_l-1){
+    fprintf(stderr,"\t-> Position %d on chromosome %s is after the end of the -anc fasta (length %d)\n",posiToPrint[gls[0]->x-1]+1,curChr,anc_l);
+    exit(1);
   }
 
   for(int s=0;s<nsites;s++){//sites
-    int isvar=0;
+    //sites where all populations have 0 or all have nChr derived alleles are not variable
+    int allzero=1,allfixed=1;
     int counts[npop];
     double prop[npop];
     for(int p=0;p<npop;p++){//populations
@@ -67,13 +68,15 @@ void print_dadi(std::vector<double *> &priors,std::vector<Matrix<T> *> &gls,int 
 	tmp[i] *= prior[i];
       normalize(tmp,ndim);
       counts[p] = whichmax(tmp,ndim);
-      isvar += ((counts[p]==0)||(counts[p]==(ndim-1)))?0:1;
+      if(counts[p]!=0)
+	allzero=0;
+      if(counts[p]!=ndim-1)
+	allfixed=0;
       prop[p] = tmp[counts[p]];
-      isvar += counts[p];
     }
-    if(isvar){
-      printFastaFlank(stdout,ref,posiToPrint[s]);
-      printFastaFlank(stdout,anc,posiToPrint[s]);
+    if(!allzero&&!allfixed){
+      printFastaFlank(stdout,ref,ref_l,posiToPrint[s]);
+      printFastaFlank(stdout,anc,anc_l,posiToPrint[s]);
       fprintf(stdout,"%s\t%d",curChr,posiToPrint[s]+1);
       for(int i=0;i<npop;i++)
 	fprintf(stdout,"\t%d\t%f",counts[i],prop[i]);
@@ -94,13 +97,17 @@ int main_dadi(int argc, char** argv){
   }
   args *arg = getArgs(argc,argv);
   std::vector<persaf *> &saf =arg->saf;
+  if(saf.size()==0){
+    fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
+    exit(1);
+  }
   if(saf.size()==1)
     saf[0]->kind = 2;
   for(int i=0;i<saf.size();i++)
     ASSERT(saf[i]->pos!=NULL&&saf[i]->saf!=NULL);
   if(saf.size()!=arg->sfsfname.size()){
-    fprintf(stderr,"\t-> Must supply a perpopulation prior for each population\n");
-    return 0;
+    fprintf(stderr,"\t-> Must supply a perpopulation prior (-sfs) for each population\n");
+    exit(1);
   }
   size_t nSites = arg->nSites;
   if(nSites == 0){//if no -nSites is specified
@@ -123,10 +130,14 @@ int main_dadi(int argc, char** argv){
     readSFS(arg->sfsfname[i],saf[i]->nChr+1,prior);
     priors.push_back(prior);
   }
-  if(arg->ref)
-    fai_ref = fai_load(arg->ref);
-  if(arg->anc)
-    fai_anc = fai_load(arg->anc);
+  if(arg->ref&&(fai_ref=fai_load(arg->ref))==NULL){
+    fprintf(stderr,"\t-> Problem opening -ref fasta: %s\n",arg->ref);
+    exit(1);
+  }
+  if(arg->anc&&(fai_anc=fai_load(arg->anc))==NULL){
+    fprintf(stderr,"\t-> Problem opening -anc fasta: %s\n",arg->anc);
+    exit(1);
+  }
 
   
   int *posiToPrint = new int[nSites];
@@ -143,12 +154,16 @@ int main_dadi(int argc, char** argv){
     if(lastchr==NULL||strcmp(lastchr,thisChr)!=0){
       //cleanup first
       free(ref);ref=NULL;ref_l=0;
-      free(anc);ref=NULL;anc_l=0;
+      free(anc);anc=NULL;anc_l=0;
       //then load;
-      if(fai_ref){
-	ref = faidx_fetch_seq(fai_ref, thisChr, 0, 0x7fffffff, &ref_l);
-      }if(fai_anc)
-	anc = faidx_fetch_seq(fai_anc, thisChr, 0, 0x7fffffff, &anc_l);
+      if(fai_ref&&(ref=faidx_fetch_seq(fai_ref, thisChr, 0, 0x7fffffff, &ref_l))==NULL){
+	fprintf(stderr,"\t-> Problem reading chromosome %s from the -ref fasta\n",thisChr);
+	exit(1);
+      }
+      if(fai_anc&&(anc=faidx_fetch_seq(fai_anc, thisChr, 0, 0x7fffffff, &anc_l))==NULL){
+	fprintf(stderr,"\t-> Problem reading chromosome %s from the -anc fasta\n",thisChr);
+	exit(1);
+      }
       free(lastchr);lastchr=NULL;
       lastchr=strdup(thisChr);
     }

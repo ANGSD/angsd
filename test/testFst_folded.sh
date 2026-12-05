@@ -99,3 +99,8 @@ ${MD5}  -c fst_folded/md5/fst3.md5sum >>${LOG} 2>&1 || exit 1
 #after 100 iterations here, so the sfs (.ml, .ml.fold) can differ by up
 #to ~2e-7 relative; allow 1e-6 for those
 ./cmpref.sh fst_folded/ref ${ODIR} 1e-6 >>${LOG} 2>&1 || exit 1
+
+#pop1 (26 chromosomes) and pop2 (30) have 356 sites with b1+b2 = 28 (frequency
+#1/2) in fst_folded/input/msout. The folded 2d sfs put only 93 sites there
+#when these bins had weight 1 instead of 2 (see testFoldWeights.sh)
+tr ' ' '\n' < ${ODIR}/pop1.pop2.saf.idx.ml.fold | grep . | awk '{l=NR-1; if(int(l/31)+l%31==28) s+=$1} END{print "sites with frequency 1/2 in folded pop1.pop2:", s; exit !(s>300 && s<450)}' >>${LOG} 2>&1 || exit 1

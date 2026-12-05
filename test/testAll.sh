@@ -131,6 +131,76 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing realSFS cat"
+time ./testSafCat.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS cat exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing realSFS -r and truncated saf files"
+time ./testSafHeader.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS -r and truncated saf files exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing realSFS text2saf"
+time ./testText2saf.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS text2saf exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing reading saf files"
+time ./testSafReader.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with reading saf files exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing realSFS -fold weights"
+time ./testFoldWeights.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS -fold weights exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing realSFS dadi"
+time ./testDadi.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS dadi exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing realSFS fst print/stats/stats2"
+time ./testFstStats.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS fst print/stats/stats2 exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing reading fst files"
+time ./testFstReader.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with reading fst files exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing realSFS options and errors"
+time ./testRealSFSArgs.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS options and errors exit code: $?"
+    RVAL=1
+fi
+
+echo "Testing the realSFS sfs estimation"
+time ./testRealSFSOptim.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with the realSFS sfs estimation exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing unsorted bam files"
 time ./testBamSorted.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then
