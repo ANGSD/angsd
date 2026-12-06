@@ -843,12 +843,15 @@ double abcFreq::emFrequencyNoFixed_F(double *loglike,int numInds, int iter,doubl
   double accu=0.00001;
   double accu2=0;
   float sum;
+  //the inbred part of the homozygote priors, see emFrequency_F
+  float I0;
+  float I2;
+  double nAlleles;
   
   int it=0;
   float weight[3];
   float normWeight[3];
   float norm;
-  int correctInd;
   
   for(it=0;it<iter;it++){
     for(int j=0;j<3;j++)
@@ -857,7 +860,7 @@ double abcFreq::emFrequencyNoFixed_F(double *loglike,int numInds, int iter,doubl
     for(int j=0;j<3;j++)
       normWeight[j]=exp(weight[j]-norm);
     sum=0;
-    correctInd=keepInd;
+    nAlleles=0;
     for(int i=0;i<numInds;i++){
       if(keep!=NULL && keep[i]==0)
         continue;
@@ -865,13 +868,19 @@ double abcFreq::emFrequencyNoFixed_F(double *loglike,int numInds, int iter,doubl
 	W0[j]=exp(loglike[i*10+angsd::majorminor[major][major]]) * (pow(1-p,2) + (1-p)*p*indF[i]);
 	W1[j]=exp(loglike[i*10+angsd::majorminor[major][iMinor[j]]]) * (2*(1-p)*p - 2*(1-p)*p*indF[i]);
 	W2[j]=exp(loglike[i*10+angsd::majorminor[iMinor[j]][iMinor[j]]]) * (pow(p,2) + (1-p)*p*indF[i]);
-	if(W0[j]+W1[j]+W2[j]<0.0000001)
+	if(W0[j]+W1[j]+W2[j]<0.0000001){
+	  //as in emFrequencyNoFixed: counted with no minor alleles
+	  nAlleles+=2*normWeight[j];
 	  continue;
-	sum+=(W1[j]+2*W2[j])/(2*(W0[j]+W1[j]+W2[j]))*normWeight[j];
+	}
+	I0=exp(loglike[i*10+angsd::majorminor[major][major]]) * (1-p)*indF[i];
+	I2=exp(loglike[i*10+angsd::majorminor[iMinor[j]][iMinor[j]]]) * p*indF[i];
+	sum+=(W1[j]+2*W2[j]-I2)/(W0[j]+W1[j]+W2[j])*normWeight[j];
+	nAlleles+=(2-(I0+I2)/(W0[j]+W1[j]+W2[j]))*normWeight[j];
       }
     }
     
-    p=sum/correctInd;
+    p=sum/nAlleles;
        
     if((p-temp_p<accu&&temp_p-p<accu)||(p/temp_p<1+accu2&&p/temp_p>1-accu2))
       break;
@@ -1182,12 +1191,19 @@ double abcFreq::emFrequency_F(double *loglike,int numInds, int iter,double start
   double accu=0.00001;
   double accu2=0;
   float sum;
+  //the inbred part of the homozygote priors: with probability F the two alleles are
+  //identical by descent and only one allele is drawn from the population
+  float I0;
+  float I2;
+  //expected number of alleles drawn from the population, 2 minus P(IBD) for each individual
+  double nAlleles;
 
 
   int it=0;
   
   for(it=0;it<iter;it++){
     sum=0;
+    nAlleles=0;
     for(int i=0;i<numInds;i++){
       if(keep!=NULL && keep[i]==0)
         continue;
@@ -1195,7 +1211,10 @@ double abcFreq::emFrequency_F(double *loglike,int numInds, int iter,double start
       W0=exp(loglike[i*3+0]) * (pow(1-p,2) + (1-p)*p*indF[i]);
       W1=exp(loglike[i*3+1]) * (2*(1-p)*p - 2*(1-p)*p*indF[i]);
       W2=exp(loglike[i*3+2]) * (pow(p,2) + (1-p)*p*indF[i]);
-      sum+=(W1+2*W2)/(2*(W0+W1+W2));
+      I0=exp(loglike[i*3+0]) * (1-p)*indF[i];
+      I2=exp(loglike[i*3+2]) * p*indF[i];
+      sum+=(W1+2*W2-I2)/(W0+W1+W2);
+      nAlleles+=2-(I0+I2)/(W0+W1+W2);
       //  fprintf(stderr,"%f %f %f\n",W0,W1,W2);
       if(0&&std::isnan(sum)){
 	//fprintf(stderr,"PRE[%d]: W %f\t%f\t%f sum=%f\n",i,W0,W1,W2,sum);
@@ -1203,7 +1222,7 @@ double abcFreq::emFrequency_F(double *loglike,int numInds, int iter,double start
       }
     }
 
-    p=sum/keepInd;
+    p=sum/nAlleles;
     // fprintf(stderr,"it=%d\tp=%f\tsum=%f\tkeepInd=%d\n",it,p,log(sum),keepInd);
     if((p-temp_p<accu&&temp_p-p<accu)||(p/temp_p<1+accu2&&p/temp_p>1-accu2))
       break;
