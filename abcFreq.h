@@ -76,11 +76,13 @@ public:
   static double emFrequencyNoFixed(double *loglike,int numInds, int iter,double start,int *keep,int keepInd,int major,int posi);
   static double emFrequencyNoFixed_ext(double *loglike,int numInds,int *keep,int keepInd,int major,int posi);
   static double likeNoFixedMinor(double p,double *logLikes,int numInds,int major);
+  static double likeNoFixedMinor_F(double p,double *logLikes,int numInds,int major,double *F);
   static double emFrequency_F(double *loglike,int numInds, int iter,double start,int *keep,int keepInd);
   static double emFrequency(double *loglike,int numInds, int iter,double start,int *keep,int keepInd);
   static double emFrequencyHWE(double *loglike,int numInds, int iter,double start,int *keep,int keepInd);
   static double emFrequency_ext(double *loglike,int numInds,int *keep,int keepInd);
   static double likeFixedMinor(double p,double *logLikes,int numInds);
+  static double likeFixedMinor_F(double p,double *logLikes,int numInds,double *F);
   static double isMultiAllelic(double *loglike,int numInds, int iter,double start,int *keep,int keepInd,int major,int posi);
   static double likeMultiAllelic(double *p,double *logLikes,int numInds,int *keep);
 };

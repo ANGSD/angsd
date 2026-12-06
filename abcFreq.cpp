@@ -745,7 +745,10 @@ void abcFreq::likeFreq(funkyPars *pars,freqStruct *freq){//method=1: bfgs_known 
 
       freq->freq_EM[s]=emFrequency(loglike[s],pars->nInd,emIter,mstart,keepList,keepInd[s]);
       if(doSNP){
-	freq->lrt_EM[s]= 2*likeFixedMinor(0.0,loglike[s],pars->nInd)-2*likeFixedMinor(freq->freq_EM[s],loglike[s],pars->nInd);
+	if(indF!=NULL)
+	  freq->lrt_EM[s]= 2*likeFixedMinor_F(0.0,loglike[s],pars->nInd,indF)-2*likeFixedMinor_F(freq->freq_EM[s],loglike[s],pars->nInd,indF);
+	else
+	  freq->lrt_EM[s]= 2*likeFixedMinor(0.0,loglike[s],pars->nInd)-2*likeFixedMinor(freq->freq_EM[s],loglike[s],pars->nInd);
 	if(freq->lrt_EM[s]<0)
 	  freq->lrt_EM[s]=0;
       }
@@ -758,7 +761,10 @@ void abcFreq::likeFreq(funkyPars *pars,freqStruct *freq){//method=1: bfgs_known 
       
       freq->freq_EM_unknown[s]=emFrequencyNoFixed(pars->likes[s],pars->nInd,emIter,mstart,keepList,keepInd[s],pars->major[s],pars->posi[s]);
       if(doSNP){
-	freq->lrt_EM_unknown[s] = 2*likeNoFixedMinor(0.0,pars->likes[s],pars->nInd,pars->major[s])-2*likeNoFixedMinor(freq->freq_EM_unknown[s],pars->likes[s],pars->nInd,pars->major[s]);
+	if(indF!=NULL)
+	  freq->lrt_EM_unknown[s] = 2*likeNoFixedMinor_F(0.0,pars->likes[s],pars->nInd,pars->major[s],indF)-2*likeNoFixedMinor_F(freq->freq_EM_unknown[s],pars->likes[s],pars->nInd,pars->major[s],indF);
+	else
+	  freq->lrt_EM_unknown[s] = 2*likeNoFixedMinor(0.0,pars->likes[s],pars->nInd,pars->major[s])-2*likeNoFixedMinor(freq->freq_EM_unknown[s],pars->likes[s],pars->nInd,pars->major[s]);
 	if(freq->lrt_EM_unknown[s]<0)
 	  freq->lrt_EM_unknown[s]=0;
       }
@@ -833,6 +839,14 @@ double abcFreq::emFrequencyNoFixed_F(double *loglike,int numInds, int iter,doubl
       k++;
     }
   }
+  //inbreeding coefficients of the kept individuals, packed as loglikeGeno
+  double *indFkeep = new double[numInds];
+  int k=0;
+  for(int i=0;i<numInds;i++){
+    if(keep!=NULL && keep[i]==0)
+      continue;
+    indFkeep[k++]=indF[i];
+  }
   
   float W0[3];
   float W1[3];
@@ -855,7 +869,7 @@ double abcFreq::emFrequencyNoFixed_F(double *loglike,int numInds, int iter,doubl
   
   for(it=0;it<iter;it++){
     for(int j=0;j<3;j++)
-      weight[j]=-likeFixedMinor(p,loglikeGeno[j],keepInd);
+      weight[j]=-likeFixedMinor_F(p,loglikeGeno[j],keepInd,indFkeep);
     norm=angsd::addProtect3(weight[0],weight[1],weight[2]);
     for(int j=0;j<3;j++)
       normWeight[j]=exp(weight[j]-norm);
@@ -907,6 +921,7 @@ double abcFreq::emFrequencyNoFixed_F(double *loglike,int numInds, int iter,doubl
  for(int j=0;j<3;j++)
    delete[] loglikeGeno[j]; 
  delete[] loglikeGeno;
+ delete[] indFkeep;
 
  return(p);
 }
@@ -1151,6 +1166,37 @@ double abcFreq::likeNoFixedMinor(double p,double *logLikes,int numInds,int major
 
 }
 
+//as likeNoFixedMinor but with the genotype priors from the inbreeding coefficients F (one per individual)
+double abcFreq::likeNoFixedMinor_F(double p,double *logLikes,int numInds,int major,double *F){
+  //logLikes contains the 10 likelihoods for one site
+  //bfgs must be used
+  float partialLike[3];
+  for(int j=0;j<3;j++)
+    partialLike[j]=0;
+
+  float totalLike=0;
+  int iMinor[3];
+  int n=0;
+  for(int i=0;i<4;i++){
+    if(i!=major){
+      iMinor[n]=i;
+      n++;
+    }
+  }
+
+  for(int i=0;i<numInds;i++){
+    for(int j=0;j<3;j++) 
+      partialLike[j]+=
+	angsd::addProtect3(
+			   logLikes[i*10+angsd::majorminor[major][major]]+log(pow(1-p,2)+(1-p)*p*F[i]),
+			   logLikes[i*10+angsd::majorminor[major][iMinor[j]]]+log(2*(1-p)*p*(1-F[i])),
+			   logLikes[i*10+angsd::majorminor[iMinor[j]][iMinor[j]]]+log(pow(p,2)+(1-p)*p*F[i]));
+  }
+  totalLike=angsd::addProtect3(partialLike[0],partialLike[1],partialLike[2])-log(3);
+  return -totalLike;
+
+}
+
 
 double abcFreq::likeFixedMinor(double p,double *logLikes,int numInds){
   double totalLike=0;
@@ -1160,6 +1206,17 @@ double abcFreq::likeFixedMinor(double p,double *logLikes,int numInds){
 				  logLikes[i*3+2]+log(pow(p,2)));
   }
     return -totalLike;
+}
+
+//as likeFixedMinor but with the genotype priors from the inbreeding coefficients F (one per individual)
+double abcFreq::likeFixedMinor_F(double p,double *logLikes,int numInds,double *F){
+  double totalLike=0;
+  for(int i=0;i<numInds;i++){
+    totalLike+=angsd::addProtect3(logLikes[i*3+0]+log(pow(1-p,2)+(1-p)*p*F[i]),
+				  logLikes[i*3+1]+log(2*(1-p)*p*(1-F[i])),
+				  logLikes[i*3+2]+log(pow(p,2)+(1-p)*p*F[i]));
+  }
+  return -totalLike;
 }
 
 
