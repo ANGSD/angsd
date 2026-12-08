@@ -254,7 +254,7 @@ abcAsso::abcAsso(const char *outfiles,argStruct *arguments,int inputtype){
       
   if(covfile!=NULL&&(covmat.x!=ymat.x)){
     fprintf(stderr,"The number of covariates (%d) does not match the number of phenotypes (%d)\n",covmat.x,ymat.x);
-    exit(0);
+    exit(1);
   }
  
   if(!isBinary && doAsso==1){
@@ -611,7 +611,7 @@ void abcAsso::frequencyAsso(funkyPars  *pars,assoStruct *assoc){
     fprintf(stderr,"The number of sequenced individuals (%d) does not match the number of phenotypes (%d)\n",pars->nInd,ymat.x);
 
     fflush(stderr);
-    exit(0);
+    exit(1);
   }
 
   if(ymat.y!=1){
@@ -709,7 +709,7 @@ void abcAsso::scoreAsso(funkyPars  *pars,assoStruct *assoc){
 
   if(pars->nInd!=ymat.x){
     fprintf(stderr,"The number of sequenced individuals (%d) does not match the number of phenotypes (%d)\n",pars->nInd,ymat.x);
-    exit(0);
+    exit(1);
   }
 
   int **keepInd  = new int*[ymat.y];
@@ -1185,7 +1185,7 @@ void abcAsso::dosageAsso(funkyPars  *pars,assoStruct *assoc){
 
   if(pars->nInd!=ymat.x){
     fprintf(stderr,"The number of sequenced individuals (%d) does not match the number of phenotypes (%d)\n",pars->nInd,ymat.x);
-    exit(0);
+    exit(1);
   }
 
   // covariates + geno + intercept + sd(y)
@@ -2202,7 +2202,7 @@ void abcAsso::emAsso(funkyPars  *pars,assoStruct *assoc){
 
   if(pars->nInd!=ymat.x){
     fprintf(stderr,"The number of sequenced individuals (%d) does not match the number of phenotypes (%d)\n",pars->nInd,ymat.x);
-    exit(0);
+    exit(1);
   }
   
   double *start = new double[covmat.y+3];
@@ -2508,7 +2508,7 @@ void abcAsso::emAssoWald(funkyPars  *pars,assoStruct *assoc){
 
   if(pars->nInd!=ymat.x){
     fprintf(stderr,"The number of sequenced individuals (%d) does not match the number of phenotypes (%d)\n",pars->nInd,ymat.x);
-    exit(0);
+    exit(1);
   }
   
   double *start = new double[covmat.y+3];
@@ -2613,7 +2613,7 @@ void abcAsso::hybridAsso(funkyPars  *pars,assoStruct *assoc){
 
   if(pars->nInd!=ymat.x){
     fprintf(stderr,"The number of sequenced individuals (%d) does not match the number of phenotypes (%d)\n",pars->nInd,ymat.x);
-    exit(0);
+    exit(1);
   }
 
   double *start = new double[covmat.y+3];
