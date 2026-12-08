@@ -727,6 +727,15 @@ int main_opt(args *arg){
       //on stderr, stdout is the sfs file
       if(fstA)
         fprintf(stderr,"\t-> Fst (weighted, %s) from the 2d sfs: %f\n",fstName,sfsFst(sfs,fstA,fstB,ndim));
+      if(saf.size()==2){
+        //the first and last bin are the sites where both populations have 0 or all derived alleles,
+        //with -fold 1 the last bin is folded into the first
+        double tot=0;
+        for(int x=0;x<ndim;x++)
+          tot += foldkeep[x]*sfs[x];
+        double mono = foldkeep[0]*sfs[0]+foldkeep[ndim-1]*sfs[ndim-1];
+        fprintf(stderr,"\t-> Proportion of variable sites from the 2d sfs: %f\n",tot>0?1-mono/tot:0.0);
+      }
 
       if(++b<arg->bootstrap)
         goto neverusegoto;

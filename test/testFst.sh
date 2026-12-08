@@ -65,10 +65,20 @@ done
 
 #the fst that realSFS gives when it estimates a 2d sfs must be the weighted fst from fst stats (#247)
 for P in pop1.pop2 pop1.pop3 pop2.pop3; do
-    F2D=$(grep "from the 2d sfs:" ${ODIR}/${P}.2dsfs.log | awk '{print $NF}')
+    F2D=$(grep "Fst (weighted.*from the 2d sfs:" ${ODIR}/${P}.2dsfs.log | awk '{print $NF}')
     FST=$(cut -f2 ${ODIR}/${P}.fst.idx.res)
     if [[ -z "${F2D}" ]] || ! awk -v a=${F2D} -v b=${FST} 'BEGIN{d=a-b;if(d<0)d=-d;exit !(d<1e-5)}'; then
 	echo "Fst from the 2d sfs of ${P}: '${F2D}' is not the weighted fst from fst stats: '${FST}'" >>${LOG}
+	exit 1
+    fi
+done
+
+#the proportion of variable sites it gives must be 1-(first+last bin)/sum of the 2d sfs
+for P in pop1.pop2 pop1.pop3 pop2.pop3; do
+    PV=$(grep "Proportion of variable sites from the 2d sfs:" ${ODIR}/${P}.2dsfs.log | awk '{print $NF}')
+    PSFS=$(awk '{s=0;for(i=1;i<=NF;i++)s+=$i;printf "%f\n",1-($1+$NF)/s}' ${ODIR}/${P}.saf.idx.ml)
+    if [[ -z "${PV}" ]] || ! awk -v a=${PV} -v b=${PSFS} 'BEGIN{d=a-b;if(d<0)d=-d;exit !(d<1e-5)}'; then
+	echo "Proportion of variable sites from the 2d sfs of ${P}: '${PV}' is not the one from the sfs: '${PSFS}'" >>${LOG}
 	exit 1
     fi
 done
