@@ -154,6 +154,13 @@ void block_coef(Matrix<float > *gl1,Matrix<float> *gl2,double *prior,double *a1,
 
 #include "fstreader.h"
 int fst_print(int argc,char **argv){
+  if(argc==0){
+    fprintf(stderr,"Usage:\n\trealSFS fst print [options] PREFIX.fst.idx\n");
+    fprintf(stderr,"Options:\n");
+    fprintf(stderr,"\t-r chrom[:start-end]\t(print only sites in specified region)\n");
+    fprintf(stderr,"Notes:\n");
+    fprintf(stderr,"\tWrites chr, pos and for each pair of populations the per site values a and b; the weighted Fst is sum(a)/sum(b).\n");
+  }//no return: perfst_init gives the error and exits with 1
 
   char *bname = *argv;
   fprintf(stderr,"\t-> Assuming idxname:%s\n",bname);
@@ -230,7 +237,20 @@ int fst_print(int argc,char **argv){
 int fst_stat2(int argc,char **argv){
   int pS,pE;//physical start and end (1-based) of the window [pS,pE)
   int begI,endI;//the sites in the window are [begI,endI)
-  
+  if(argc==0){
+    fprintf(stderr,"Usage:\n\trealSFS fst stats2 [options] PREFIX.fst.idx -win INT -step INT\n");
+    fprintf(stderr,"Options:\n");
+    fprintf(stderr,"\t-win INT\t\t(window size in bp)\n");
+    fprintf(stderr,"\t-step INT\t\t(step size in bp)\n");
+    fprintf(stderr,"\t-type 0\t\t\t(where the first window starts: 0 = at the first multiple of -step after the first site;\n");
+    fprintf(stderr,"\t\t\t\t 1 = at the first site; 2 = at position 1)\n");
+    fprintf(stderr,"\t-r chrom[:start-end]\t(use only sites in specified region)\n");
+    fprintf(stderr,"Examples:\n");
+    fprintf(stderr,"\t./realSFS fst stats2 pop1.pop2.fst.idx -win 50000 -step 10000\n");
+    fprintf(stderr,"Notes:\n");
+    fprintf(stderr,"\tWrites a line per window with the number of sites and the weighted Fst of each pair (and PBS for 3 populations).\n");
+  }//no return: perfst_init gives the error and exits with 1
+
   char *bname = *argv;
   fprintf(stderr,"\t-> Assuming idxname:%s\n",bname);
   perfst *pf = perfst_init(bname);
@@ -376,7 +396,14 @@ int fst_stat2(int argc,char **argv){
 
 
 int fst_stat(int argc,char **argv){
-  
+  if(argc==0){
+    fprintf(stderr,"Usage:\n\trealSFS fst stats [options] PREFIX.fst.idx\n");
+    fprintf(stderr,"Options:\n");
+    fprintf(stderr,"\t-r chrom[:start-end]\t(use only sites in specified region)\n");
+    fprintf(stderr,"Notes:\n");
+    fprintf(stderr,"\tWrites the unweighted and the weighted Fst of each pair of populations (and PBS for 3 populations).\n");
+  }//no return: perfst_init gives the error and exits with 1
+
   char *bname = *argv;
   fprintf(stderr,"\t-> Assuming idxname:%s\n",bname);
   perfst *pf = perfst_init(bname);

@@ -91,8 +91,19 @@ void print_dadi(std::vector<double *> &priors,std::vector<Matrix<T> *> &gls,int 
 template <typename T>
 int main_dadi(int argc, char** argv){
   if(argc==0){
-    fprintf(stderr,"\t-> Example: realSFS dadi p1.saf.idx p2.saf.idx -sfs p1.saf.idx.ml  -sfs p2.saf.idx.ml -ref hg19NoChr.fa -anc hg19ancNoChr.fa.gz \n");
-    fprintf(stderr,"\t-> Possible options: []\n");
+    fprintf(stderr,"Usage:\n\trealSFS dadi [options] pop1.saf.idx [pop2.saf.idx ...] -sfs pop1.sfs [-sfs pop2.sfs ...]\n");
+    fprintf(stderr,"Options:\n");
+    fprintf(stderr,"\t-sfs FILE\t\t(the 1d SFS of each population, used as prior, in the same order as the saf files)\n");
+    fprintf(stderr,"\t-ref FILE\t\t(reference fasta, its bases around each site are written; N without -ref)\n");
+    fprintf(stderr,"\t-anc FILE\t\t(ancestral fasta, its bases around each site are written; N without -anc)\n");
+    fprintf(stderr,"\t-r chrom[:start-end]\t(use only sites in specified region)\n");
+    fprintf(stderr,"\t-sites FILE\t\t(use only these sites, see 'realSFS')\n");
+    fprintf(stderr,"Examples:\n");
+    fprintf(stderr,"\t./realSFS dadi p1.saf.idx p2.saf.idx -sfs p1.sfs -sfs p2.sfs -ref hg19NoChr.fa -anc hg19ancNoChr.fa.gz\n");
+    fprintf(stderr,"Notes:\n");
+    fprintf(stderr,"\tWrites a line per site: the 3 reference bases and the 3 ancestral bases around the site, chr, pos, and for each\n");
+    fprintf(stderr,"\tpopulation the most likely derived allele count and its posterior probability (empirical Bayes with the -sfs prior).\n");
+    fprintf(stderr,"\tSites where all populations have count 0, or all are fixed, are not written.\n");
     return 0;
   }
   args *arg = getArgs(argc,argv);
