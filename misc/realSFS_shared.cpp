@@ -197,7 +197,7 @@ size_t helper(persaf * pp,char *chr){
   myMap::iterator it=pp->mm.find(chr);
   if(it==pp->mm.end()){
     fprintf(stderr,"\t-> Problem finding chromosome: %s\n",chr);
-    exit(0);
+    exit(1);
   }
   return it->second.nSites;
 }
@@ -206,12 +206,13 @@ size_t helper(persaf * pp,char *chr){
   returns the maxnumber of sites across all samples
  */
 size_t calc_nsites(std::vector<persaf *> &pp,args *ar){
-  if(ar->start!=-1 &&ar->stop!=-1)
-    return ar->stop-ar->start;
   size_t res = helper(pp[0],ar->chooseChr);
   for(int i=1;i<pp.size();i++)
     if(helper(pp[i],ar->chooseChr) > res)
       res = helper(pp[i],ar->chooseChr);
+  //a region can't have more sites than its length, nor more than the chromosome
+  if(ar->start!=-1 &&ar->stop!=-1 && (size_t)(ar->stop-ar->start)<res)
+    res = ar->stop-ar->start;
   return res;
 }
 

@@ -6,23 +6,25 @@
 
 
 
-int fstversion(const char *fname){
+//the magic value of the .fst.idx (raw) and the .fst.gz (after decompression)
+static int magic_ok(const char *buf){
+  return 0==memcmp(buf,"fstv1",6);
+}
+
+//checks the magic value of the .fst.gz file
+void fstversion(const char *fname){
   gzFile gz=Z_NULL;
   gz = gzopen(fname,"r");
   if(gz==Z_NULL){
-    fprintf(stderr,"\t-> Problem opening file: \'%s\'",fname);
-    exit(0);
+    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",fname);
+    exit(1);
   }
   char buf[8];
-  gzread(gz,buf,8*sizeof(char));
-  //  fprintf(stderr,"\t-> Magic nr is: \'%s\'\n",buf);
+  int n=gzread(gz,buf,8*sizeof(char));
   gzclose(gz);
-
-  if(0==strcmp(buf,"fstv1"))
-    return 0;
-  else {
-    fprintf(stderr,"\t-> unknown magicnumber: \'%s\'\n",buf);
-    exit(0);
+  if(n!=8||!magic_ok(buf)){
+    fprintf(stderr,"\t-> \'%s\' is not an fst file from realSFS fst index\n",fname);
+    exit(1);
   }
 }
 
@@ -57,78 +59,86 @@ void writefst_header(FILE *fp,perfst *pp){
 }
 
 
+static void fst_problem(const char *fname,const char *what){
+  fprintf(stderr,"\t-> Problem reading %s from \'%s\', the fst index file is broken\n",what,fname);
+  exit(1);
+}
+
 perfst * perfst_init(char *fname){
-  perfst *ret = new perfst ;
-  ret->nSites =0;
-  size_t clen;
-  if(!fexists(fname)){
-    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",fname);
-    exit(0);
+  if(fname==NULL){
+    fprintf(stderr,"\t-> Must supply an fst index file (.fst.idx)\n");
+    exit(1);
+  }
+  size_t flen=strlen(fname);
+  if(flen<3||strcmp(fname+flen-3,"idx")!=0){
+    fprintf(stderr,"\t-> \'%s\' is not an fst index file, give the .fst.idx file\n",fname);
+    exit(1);
   }
   FILE *fp = NULL;
   fp=fopen(fname,"r");
   if(fp==NULL){
-    fprintf(stderr,"\t-> Problem opening file:%s\n",fname);
-    exit(0);
+    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",fname);
+    exit(1);
   }
+  //the magic value must be checked on the raw bytes, the .fst.gz also starts with fstv1 after decompression
   char buf[8];
-  ASSERT(fread(buf,1,8,fp)==8);
-  ret->version=fstversion(fname);
+  if(fread(buf,1,8,fp)!=8||!magic_ok(buf)){
+    fprintf(stderr,"\t-> \'%s\' is not an fst index file from realSFS fst index, give the .fst.idx file\n",fname);
+    exit(1);
+  }
+  perfst *ret = new perfst ;
+  ret->nSites =0;
+  ret->version=0;
   //read names
   size_t nit=0;
-  ASSERT(fread(&nit,sizeof(size_t),1,fp)==1);
-  //fprintf(stderr,"nit:%lu\n",nit);
-  for(int i=0;i<nit;i++){
+  if(fread(&nit,sizeof(size_t),1,fp)!=1||nit<2||nit>1000)
+    fst_problem(fname,"the number of populations");
+  for(size_t i=0;i<nit;i++){
     size_t clen;
-    ASSERT(fread(&clen,sizeof(size_t),1,fp)==1);
-    //fprintf(stderr,"clen:%lu\n",clen);
+    if(fread(&clen,sizeof(size_t),1,fp)!=1||clen>1000000)
+      fst_problem(fname,"the population names");
     char *nam =(char*) calloc(clen+1,1);
-    ASSERT(fread(nam,sizeof(char),clen,fp)==clen);
+    if(fread(nam,sizeof(char),clen,fp)!=clen)
+      fst_problem(fname,"the population names");
     ret->names.push_back(nam);
   }
-#if 1  
-  while(fread(&clen,sizeof(size_t),1,fp)){
+  size_t clen;
+  size_t nread;
+  while((nread=fread(&clen,1,sizeof(size_t),fp))>0){
+    if(nread!=sizeof(size_t)||clen>1000000)
+      fst_problem(fname,"a chromosome name");
     char *chr = (char*)calloc(clen+1,1);
-    unsigned a =(unsigned) fread(chr,1,clen,fp);
-    ASSERT(clen==a);    
+    if(fread(chr,1,clen,fp)!=clen)
+      fst_problem(fname,"a chromosome name");
     dat d;
-    if(1!=fread(&d.nSites,sizeof(size_t),1,fp)){
-      fprintf(stderr,"[%s.%s():%d] Problem reading data: %s \n",__FILE__,__FUNCTION__,__LINE__,fname);
-      exit(0);
-    }
-    //    exit(0);
+    if(1!=fread(&d.nSites,sizeof(size_t),1,fp))
+      fst_problem(fname,"the number of sites");
     ret->nSites += d.nSites;
-    if(1!=fread(&d.off,sizeof(int64_t),1,fp)){
-      fprintf(stderr,"[%s->%s():%d] Problem reading data: %s \n",__FILE__,__FUNCTION__,__LINE__,fname);
-      exit(0);
-    }
+    if(1!=fread(&d.off,sizeof(int64_t),1,fp))
+      fst_problem(fname,"an offset");
     myFstMap::iterator it = ret->mm.find(chr);
     if(it==ret->mm.end())
       ret->mm[chr] =d ;
     else{
-      fprintf(stderr,"Problem with chr: %s, key already exists\n",chr);
-      exit(0);
+      fprintf(stderr,"\t-> Problem with chr: %s, it is in \'%s\' twice\n",chr,fname);
+      exit(1);
     }  
   }
-#endif
   fclose(fp);
-  char *tmp =(char*)calloc(strlen(fname)+100,1);//that should do it
-  memcpy(tmp,fname,strlen(fname)-3);
-  // fprintf(stderr,"tmp:%s\n",tmp);
-  
-  char *tmp2 = (char*)calloc(strlen(fname)+100,1);//that should do it
-  snprintf(tmp2,strlen(fname)+100,"%sgz",tmp);
+  //the .fst.gz is the name with idx replaced by gz
+  char *tmp2 = (char*)calloc(flen+1,1);
+  memcpy(tmp2,fname,flen-3);
+  strcat(tmp2,"gz");
   fprintf(stderr,"\t-> Assuming .fst.gz file: %s\n",tmp2);
-  if(ret->version!=fstversion(tmp2)){
-    fprintf(stderr,"\t-> Version mismatch: %d %d\n",ret->version,fstversion(tmp2));
-    return NULL;
-  }
+  fstversion(tmp2);
   ret->fp = bgzf_open(tmp2,"r");
+  if(ret->fp==NULL){
+    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",tmp2);
+    exit(1);
+  }
   my_bgzf_seek(ret->fp,8,SEEK_SET);
 
-  free(tmp);
   free(tmp2);
   //  writefst_header(stderr,ret);
   return ret;
  }
-

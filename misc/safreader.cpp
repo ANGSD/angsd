@@ -1,5 +1,6 @@
 #include <sys/stat.h>
 #include <htslib/bgzf.h>
+#include <htslib/thread_pool.h>
 #include <zlib.h>
 #include "safreader.h"
 #include "misc.h"
@@ -17,9 +18,15 @@ void persaf_destroy(persaf *pp)
   //  fprintf(stderr,"pp:%p pp->pos:%p\n",pp,pp->pos);
   if(pp)
   {
-    if(pp->pos)
-      bgzf_close(pp->pos);
-    bgzf_close(pp->saf);
+    //pp->pos and pp->saf are one of poss and safs
+    for(size_t i=0;i<pp->poss.size();i++)
+      if(pp->poss[i])
+        bgzf_close(pp->poss[i]);
+    for(size_t i=0;i<pp->safs.size();i++)
+      if(pp->safs[i])
+        bgzf_close(pp->safs[i]);
+    for(size_t i=0;i<pp->fnames.size();i++)
+      free(pp->fnames[i]);
     destroy(pp->mm);
     if(pp->ppos)
       delete [] pp->ppos;
@@ -27,6 +34,71 @@ void persaf_destroy(persaf *pp)
     free(pp->fname);
     delete pp;
   }
+}
+
+static hts_tpool *persaf_pool = NULL;
+
+static void bgzf_read_threads(BGZF *fp, const char *fname)
+{
+  //htslib's reader thread stops at a read error, and a later seek then waits for it forever.
+  //A truncated file (no EOF block) is read without threads, so it gives the usual error
+  if(bgzf_check_EOF(fp)!=1)
+    return;
+  //the reader thread starts at the current block, so seek back to where we are
+  int64_t off = bgzf_tell(fp);
+  if(bgzf_thread_pool(fp, persaf_pool, 256) != 0 || bgzf_seek(fp, off, SEEK_SET) < 0){
+    fprintf(stderr,"[persaf::persaf_set_threads] Problem using threads for reading: %s\n",fname);
+    exit(1);
+  }
+}
+
+static void persaf_pool_init(int nThreads)
+{
+  if(persaf_pool==NULL){
+    persaf_pool = hts_tpool_init(nThreads);
+    if(persaf_pool==NULL){
+      fprintf(stderr,"[persaf::persaf_set_threads] Problem making a pool of %d threads\n",nThreads);
+      exit(1);
+    }
+  }
+}
+
+void persaf_write_threads(BGZF *fp, const char *fname, int nThreads)
+{
+  if(fp==NULL||nThreads<2)
+    return;
+  persaf_pool_init(nThreads);
+  if(bgzf_thread_pool(fp, persaf_pool, 256) != 0){
+    fprintf(stderr,"[persaf::persaf_write_threads] Problem using threads for writing: %s\n",fname);
+    exit(1);
+  }
+}
+
+void persaf_set_threads(persaf *pp, int nThreads)
+{
+  if(pp==NULL||nThreads<2)
+    return;
+  persaf_pool_init(nThreads);
+  for(size_t i=0;i<pp->safs.size();i++){
+    if(pp->safs[i])
+      bgzf_read_threads(pp->safs[i], pp->fnames[i]);
+    if(pp->poss[i])
+      bgzf_read_threads(pp->poss[i], pp->fnames[i]);
+  }
+}
+
+void persaf_select(persaf *pp, const datum &d)
+{
+  ASSERT(d.file>=0&&d.file<(int)pp->safs.size());
+  pp->saf = pp->safs[d.file];
+  pp->pos = pp->poss[d.file];
+}
+
+void persaf_threads_destroy()
+{
+  if(persaf_pool)
+    hts_tpool_destroy(persaf_pool);
+  persaf_pool = NULL;
 }
 
 void writesaf_header(FILE *fp, persaf *pp)
@@ -47,51 +119,129 @@ void writesaf_header(FILE *fp, persaf *pp)
   }
 }
 
-int safversion(const char *fname)
+/*
+  Checks the 8 byte magic value
+  - return 0 if it is old format (or not a saf file)
+  - return 1 if safv2
+  - return 2 if safv3
+  - return 3 if safv4
+*/
+static int magic_version(const char *buf)
 {
-  /*
-     Loads first 8bytes and checks magic value
-     - return 0 if it is old format
-     - return 1 if safv2
-     - return 2 if safv3
-     - return 3 if safv4
-  */
-
-  gzFile gz=Z_NULL;
-  gz = gzopen(fname,"r");
-  if(gz==Z_NULL){
-    fprintf(stderr,"\t-> Problem opening file: \'%s\'",fname);
-    exit(1);
-  }
-  char buf[8];
-  gzread(gz,buf,8*sizeof(char));
-  //  fprintf(stderr,"\t-> Magic nr is: \'%s\'\n",buf);
-  gzclose(gz);
-
-  if(0==strcmp(buf,"safv2"))
+  if(0==memcmp(buf,"safv2",6))
     return 1;
-  else if(0==strcmp(buf,"safv3"))
+  else if(0==memcmp(buf,"safv3",6))
     return 2;
-  else if(0==strcmp(buf,"safv4"))
+  else if(0==memcmp(buf,"safv4",6))
     return 3;
-  else 
+  else
     return 0;
 }
 
-template <typename T>
-persaf * persaf_init(char *fname, int verbose)
+//version of a .saf.gz or .saf.pos.gz file (the magic value after decompression)
+int safversion(const char *fname)
 {
-  persaf *ret = new persaf;
-  ret->fname = strdup(fname);
-  ret->pos = ret->saf = NULL;
-  ret->toKeep = NULL;
-  ret->ppos = NULL;
-  ret->kind = 0;
-  ret->dontRead = 0;
-  ret->sumBand = 0;
+  gzFile gz=Z_NULL;
+  gz = gzopen(fname,"r");
+  if(gz==Z_NULL){
+    fprintf(stderr,"\t-> Problem opening file: \'%s\'\n",fname);
+    exit(1);
+  }
+  char buf[8] = {0};
+  int n = gzread(gz,buf,8*sizeof(char));
+  gzclose(gz);
+  if(n!=8)
+    return 0;
+  return magic_version(buf);
+}
+
+static int ends_with(const char *s, const char *end)
+{
+  size_t a = strlen(s), b = strlen(end);
+  return a>=b && strcmp(s+a-b,end)==0;
+}
+
+/*
+  The .saf.idx files of fname: fname itself if it ends with idx, the parts of a comma separated list,
+  or else the lines of a text file (empty lines and lines starting with # are skipped).
+  Paths in a text file are used as they are, so relative paths are relative to where realSFS runs.
+*/
+static std::vector<char*> saf_filelist(const char *fname)
+{
+  std::vector<char*> ret;
+  if(strchr(fname,',')){
+    char *tmp = strdup(fname);
+    for(char *tok=strtok(tmp,",");tok;tok=strtok(NULL,","))
+      ret.push_back(strdup(tok));
+    free(tmp);
+    if(ret.size()==0){
+      fprintf(stderr, "[persaf::persaf_init] '%s' doesn't contain any saf index files\n", fname);
+      exit(1);
+    }
+    return ret;
+  }
+  if(ends_with(fname,"idx")){
+    ret.push_back(strdup(fname));
+    return ret;
+  }
+  if(ends_with(fname,".gz")){
+    fprintf(stderr, "[persaf::persaf_init] '%s' is not a saf index file, give the .saf.idx file\n", fname);
+    exit(1);
+  }
+  FILE *fp = fopen(fname,"r");
+  if(fp==NULL){
+    fprintf(stderr, "[persaf::persaf_init] Problem opening file: '%s'\n", fname);
+    exit(1);
+  }
+  //a saf index file under another name: its .saf.gz and .saf.pos.gz can't be found from the name
+  char magic[8] = {0};
+  if(fread(magic,1,8,fp)==8&&magic_version(magic)!=0){
+    fprintf(stderr, "[persaf::persaf_init] \'%s\' is not a saf index file, give the .saf.idx file\n", fname);
+    exit(1);
+  }
+  rewind(fp);
+  char *line = NULL;
+  size_t n = 0;
+  ssize_t len;
+  int lineno = 0;
+  while((len=getline(&line,&n,fp))!=-1){
+    lineno++;
+    char *b = line;
+    while(*b==' '||*b=='\t')
+      b++;
+    char *e = line+len;
+    while(e>b&&(e[-1]=='\n'||e[-1]=='\r'||e[-1]==' '||e[-1]=='\t'))
+      e--;
+    *e = '\0';
+    if(*b=='\0'||*b=='#')
+      continue;
+    if(!ends_with(b,"idx")){
+      fprintf(stderr, "[persaf::persaf_init] '%s' is not a saf index file or a list of saf index files (line %d is not a .saf.idx file: '%.100s')\n", fname, lineno, b);
+      exit(1);
+    }
+    ret.push_back(strdup(b));
+  }
+  free(line);
+  fclose(fp);
+  if(ret.size()==0){
+    fprintf(stderr, "[persaf::persaf_init] '%s' doesn't contain any saf index files\n", fname);
+    exit(1);
+  }
+  return ret;
+}
+
+//read the index of the saf file fname and open its .saf.gz and .saf.pos.gz as file number fileno of ret
+static void persaf_add(persaf *ret, char *fname, int fileno, int verbose)
+{
   size_t clen;
   if(!fexists(fname)){
     fprintf(stderr, "[persaf::persaf_init] Problem opening file: \'%s\'\n", fname);
+    exit(1);
+  }
+  //the .saf.gz and .saf.pos.gz names are made by replacing 'idx' at the end
+  size_t flen = strlen(fname);
+  if(flen<3||strcmp(fname+flen-3,"idx")!=0){
+    fprintf(stderr, "[persaf::persaf_init] \'%s\' is not a saf index file, give the .saf.idx file\n", fname);
     exit(1);
   }
 
@@ -102,23 +252,38 @@ persaf * persaf_init(char *fname, int verbose)
     exit(1);
   }
 
+  //the index file isn't compressed, so check the raw bytes (a .saf.gz or
+  //.saf.pos.gz also starts with the saf magic value once it's decompressed)
   char buf[8];
-  ASSERT(fread(buf,1,8,fp)==8);
-  ret->version = safversion(fname);
-  
+  int version = 0;
+  if(fread(buf,1,8,fp)!=8 || (version = magic_version(buf))==0){
+    fprintf(stderr, "[persaf::persaf_init] \'%s\' is not a saf index file (or it is from an old ANGSD version, then recreate the SAF files), give the .saf.idx file\n", fname);
+    exit(1);
+  }
+
   if(verbose)
-    fprintf(stderr, "[persaf::persaf_init] Version of %s is %d\n", fname, ret->version);
-  if(!(ret->version==2 || ret->version==3)){
+    fprintf(stderr, "[persaf::persaf_init] Version of %s is %d\n", fname, version);
+  if(!(version==2 || version==3)){
     fprintf(stderr,"[persaf::persaf_init] You are using a version of realSFS that is incompatible with the old binary output from ANGSD. Please recreate the SAF files.\n");
     exit(1);
   }
 
-  if(1!=fread(&ret->nChr,sizeof(size_t),1,fp)){
+  size_t nChr;
+  if(1!=fread(&nChr,sizeof(size_t),1,fp)){
     fprintf(stderr,"[%s.%s():%d] Problem reading data: %s \n",__FILE__,__FUNCTION__,__LINE__,fname);
     exit(1);
   }
+  if(fileno==0){
+    ret->version = version;
+    ret->nChr = nChr;
+  }else if(version!=ret->version){
+    fprintf(stderr,"[persaf::persaf_init] Different saf versions in the saf files of '%s': %s and %s, will exit\n",ret->fname,ret->fnames[0],fname);
+    exit(1);
+  }else if(nChr!=ret->nChr){
+    fprintf(stderr,"[persaf::persaf_init] Different number of samples in the saf files of '%s': %s has nChr %lu and %s has nChr %lu, will exit\n",ret->fname,ret->fnames[0],ret->nChr,fname,nChr);
+    exit(1);
+  }
 
-  ret->nSites = 0;
   while(fread(&clen,sizeof(size_t),1,fp))
   {
     char *chr = (char*)malloc(clen+1);
@@ -127,6 +292,7 @@ persaf * persaf_init(char *fname, int verbose)
 
     datum d;
     d.nSites = d.sumBand=d.pos=d.saf=0;
+    d.file = fileno;
     if(1!=fread(&d.nSites,sizeof(size_t),1,fp)){
       fprintf(stderr,"[%s.%s():%d] Problem reading data: %s \n",__FILE__,__FUNCTION__,__LINE__,fname);
       exit(1);
@@ -153,8 +319,11 @@ persaf * persaf_init(char *fname, int verbose)
     myMap::iterator it = ret->mm.find(chr);
     if(it==ret->mm.end())
       ret->mm[chr] =d ;
-    else{
+    else if(it->second.file==fileno){
       fprintf(stderr,"[persaf::persaf_init] Problem with chromosome %s: key already exists, SAF file needs to be sorted (e.g. sort the file -rf that was used to create the SAF)\n",chr);
+      exit(1);
+    }else{
+      fprintf(stderr,"[persaf::persaf_init] Chromosome %s is in both %s and %s, a chromosome can only be in one of the saf files of '%s' (join the parts with realSFS cat), will exit\n",chr,ret->fnames[it->second.file],fname,ret->fname);
       exit(1);
     }
   }
@@ -170,14 +339,14 @@ persaf * persaf_init(char *fname, int verbose)
   snprintf(tmp2,strlen(fname)+100,"%sgz",tmp);
   if(verbose)
     fprintf(stderr,"[persaf::persaf_init] Assuming .saf.gz file is %s\n",tmp2);
-  ret->saf = bgzf_open(tmp2,"r");
-  if(!ret->saf){
+  BGZF *saf = bgzf_open(tmp2,"r");
+  if(!saf){
     fprintf(stderr,"[persaf::persaf_init] Problem opening file \'%s\', will exit.\n",tmp2);
     exit(1);
   }
-  if(ret->saf)
-    my_bgzf_seek(ret->saf,8,SEEK_SET);
-  if(ret->saf && ret->version!=safversion(tmp2)){
+  my_bgzf_seek(saf,8,SEEK_SET);
+  ret->safs.push_back(saf);
+  if(ret->version!=safversion(tmp2)){
     fprintf(stderr,"[persaf::persaf_init] Version mismatch between %s and %s (%d and %d)\n",fname,tmp2,ret->version,safversion(tmp2));
     exit(1);
   }
@@ -185,22 +354,43 @@ persaf * persaf_init(char *fname, int verbose)
   snprintf(tmp2,strlen(fname)+100,"%spos.gz",tmp);
   if(verbose)
     fprintf(stderr,"[persaf::persaf_init] Assuming .saf.pos.gz file is %s\n",tmp2);
-  ret->pos = bgzf_open(tmp2,"r");
-  if(!ret->pos){
+  BGZF *pos = bgzf_open(tmp2,"r");
+  if(!pos){
     fprintf(stderr,"[persaf::persaf_init] Problem opening file \'%s\', will exit.\n",tmp2);
     exit(1);
   }
-  if(ret->pos)
-    my_bgzf_seek(ret->pos,8,SEEK_SET);
-  if(ret->pos&& ret->version!=safversion(tmp2)){
+  my_bgzf_seek(pos,8,SEEK_SET);
+  ret->poss.push_back(pos);
+  if(ret->version!=safversion(tmp2)){
     fprintf(stderr,"[persaf::persaf_init] Version mismatch between %s and %s (%d and %d)\n",fname,tmp2,ret->version,safversion(tmp2));
     exit(1);
   }
 
-  //ASSERT(ret->pos!=NULL&&ret->saf!=NULL);
   free(tmp);
   free(tmp2);
+}
 
+template <typename T>
+persaf * persaf_init(char *fname, int verbose)
+{
+  persaf *ret = new persaf;
+  ret->fname = strdup(fname);
+  ret->pos = ret->saf = NULL;
+  ret->toKeep = NULL;
+  ret->ppos = NULL;
+  ret->kind = 0;
+  ret->dontRead = 0;
+  ret->nSites = 0;
+  ret->sumBand = 0;
+  std::vector<char*> files = saf_filelist(fname);
+  for(size_t i=0;i<files.size();i++){
+    ret->fnames.push_back(files[i]);//freed by persaf_destroy
+    persaf_add(ret,files[i],i,verbose);
+  }
+  ret->saf = ret->safs[0];
+  ret->pos = ret->poss[0];
+  if(verbose&&files.size()>1)
+    fprintf(stderr,"[persaf::persaf_init] '%s' is %lu saf files with %lu chromosomes and %lu sites in all\n",fname,files.size(),ret->mm.size(),ret->nSites);
   return ret;
 }
 
@@ -218,6 +408,7 @@ myMap::iterator iter_init(persaf *pp, char *chr, int start, int stop)
     fprintf(stderr,"\t-> [%s] Problem finding chr: %s\n",__FUNCTION__,chr);
     return it;
   }
+  persaf_select(pp,it->second);
   my_bgzf_seek(pp->saf,it->second.saf,SEEK_SET);
 
   if(pp->toKeep==NULL)
@@ -253,7 +444,7 @@ myMap::iterator iter_init(persaf *pp, char *chr, int start, int stop)
 
   //   fprintf(stderr,"first:%d\n",first);
   size_t last = it->second.nSites;
-  if(stop!=-1&&stop<=pp->ppos[last-1]){
+  if(stop!=-1&&last>0&&stop<=pp->ppos[last-1]){
     last=first;
     while(pp->ppos[last]<stop) 
       last++;
@@ -299,11 +490,17 @@ size_t iter_read(persaf *saf, T *&data, T *buffer, int *pos)
     band[0] = 0;
     band[1] = saf->nChr+1;
   }
+  //check the band before reading it into buffer, which has room for nChr+1 values
+  //a band of length 0 would be read as the end of the data (angsd never writes one)
+  if(band[0]<0 || band[1]<=0 || band[0]+band[1]>(int)saf->nChr+1){
+    fprintf(stderr,"[%s] Problem with %s: band start %d and length %d don't fit in the %lu values of nChr %lu, the saf file is broken\n",__FUNCTION__,saf->fname,band[0],band[1],saf->nChr+1,saf->nChr);
+    exit(1);
+  }
   //not really sure why this was set conditional of saf->kind
   ret = saf->kind!=1 ? bgzf_read(saf->saf, buffer, band[1]*sizeof(T)) : band[1];
   if(ret==0)
     return ret;
-  ASSERT(ret==band[1]*sizeof(T) && band[0]+band[1]<=saf->nChr+1);
+  ASSERT(ret==band[1]*sizeof(T));
 
   saf->at++;
   //   fprintf(stdout,"saf->at:%d ret:%d\n",saf->at,ret);
