@@ -389,7 +389,8 @@ void abcDstat2::print(funkyPars *pars){
     //start new block
     printAndEmpty(block*blockSize+1,currentChr);
     currentChr=pars->refId;
-    block = abbababaStruct->BLOCKNUM[0];
+    //a chunk can have no kept sites, then the block is set by the next chunk with data
+    block = abbababaStruct->NUMBLOCK>0?abbababaStruct->BLOCKNUM[0]:-1;
     //block = (int)((pars->posi[s]+1)/blockSize);
   }
   
