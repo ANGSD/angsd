@@ -237,6 +237,12 @@ void abcFreq::getOptions(argStruct *arguments){
     }
   }
 
+  //vcf and beagle files have 3 likelihoods per sample, the other minor alleles have likelihood 0
+  if((inputtype==INPUT_VCF_GL||inputtype==INPUT_BEAGLE_GL)&&(abs(doMaf)&2)){
+    fprintf(stderr,"\t-> Error: -doMaf 2 (unknown minor) needs all 10 genotype likelihoods, vcf and beagle files only have 3; use -doMaf 1\n");
+    exit(1);
+  }
+
   if((inputtype==INPUT_BAM || inputtype==INPUT_PILEUP )&& GL==0 &&abs(doMaf)!=8){
     fprintf(stderr,"Error: For sequence data (BAM,pileups) likehoods (-GL) must be specified for frequency estimation\n");
     exit(1);
