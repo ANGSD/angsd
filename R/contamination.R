@@ -126,6 +126,8 @@ mismatch<-function(r_save,hapMap_save,controlSNP,noNA=TRUE){
     cat("mismatch nkeeps: ",sum(keepSites),"\n")
     for(c in controlSNP)
         keepSites[keepSites]<-((pos[keepSites]+c)%in%pos)&keepSites[keepSites]
+    if(sum(keepSites)==0)
+        stop("No sites in the count file overlap the HapMap sites. The count file should be made with -r X:5000000-154900000 -doCounts 1 -iCounts 1 on bam files mapped to hg19")
     w<-which(keepSites)
     keep<-sort(c(w,unlist(sapply(w,function(x) x+controlSNP))))
     r<-r_save[keep,]
