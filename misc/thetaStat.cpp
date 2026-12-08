@@ -294,10 +294,10 @@ kstring_t do_stat_main(perChr &pc,int step,int win,int nChr,int type){
   if(step==0&&win==0){
     //assuming whole chromosome as window
     begI=0;
-    endI=pc.nSites-1;
+    endI=pc.nSites;//exclusive, as in calc_stat
     pS=0;
-    pE=pc.posi[endI];
-    ksprintf(&str,"(%d,%d)(%d,%d)(%d,%d)\t%s\t%d\t",begI,endI,pc.posi[begI],pc.posi[endI],pS,pE,pc.chr,pS+(pE-pS)/2);
+    pE=pc.posi[endI-1];
+    ksprintf(&str,"(%d,%d)(%d,%d)(%d,%d)\t%s\t%d\t",begI,endI,pc.posi[begI],pc.posi[endI-1],pS,pE,pc.chr,pS+(pE-pS)/2);
     calc_stat(begI,endI,pc,str,nChr);
     ksprintf(&str,"\t%d\n",endI-begI);
     return str;
