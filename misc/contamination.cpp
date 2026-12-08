@@ -782,6 +782,14 @@ void readicnts(const char *fname,std::vector<int> &ipos,std::vector<int*> &cnt,i
   gzclose(gz);
 }
 
+void printNaN(){
+  double NaN=NAN;
+  fprintf(stderr,"\nMethod1: old_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e",NaN,NaN,NaN,NaN);
+  fprintf(stderr,"\nMethod1: new_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e",NaN,NaN,NaN,NaN);
+  fprintf(stderr,"\nMethod2: old_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e",NaN,NaN,NaN,NaN);
+  fprintf(stderr,"\nMethod2: new_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e\n",NaN,NaN,NaN,NaN);
+}
+
 int main(int argc,char**argv){
   char *hapfile=NULL;
   char *icounts=NULL;
@@ -844,19 +852,17 @@ int main(int argc,char**argv){
 	fprintf(stdout,"counts\t%d\t%d\t%d\t%d\t%d\t%d\n",d.pos[i],d.dist[i],d.cn[i][0],d.cn[i][1],d.cn[i][2],d.cn[i][3]);
       return 0;
     }
-    analysis(d,nThreads,nJack,skipML);
+    if(d.myMap.size()>0)
+      analysis(d,nThreads,nJack,skipML);
+    else
+      printNaN();
     for(int i=0;i<cnt.size();i++)
       delete [] cnt[i];
     for(int i=0;0&&i<d.cn.size();i++)//<-should cleanup here. We have copied pointers not values                                                                                    delete [] d.cn[i];
       free(hapfile);
     free(icounts);
-  }else{
-    double NaN=NAN;
-    fprintf(stderr,"\nMethod1: old_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e",NaN,NaN,NaN,NaN);
-    fprintf(stderr,"\nMethod1: new_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e",NaN,NaN,NaN,NaN);
-    fprintf(stderr,"\nMethod2: old_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e",NaN,NaN,NaN,NaN);
-    fprintf(stderr,"\nMethod2: new_llh Version: MoM:%f SE(MoM):%e ML:%f SE(ML):%e\n",NaN,NaN,NaN,NaN);
-  }
+  }else
+    printNaN();
   //cleanup
   
   return 0;
