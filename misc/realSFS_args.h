@@ -20,6 +20,7 @@ typedef struct {
   int nBlocks;//window EM: the sites are split into this many blocks
   int winSize;//window EM: the sfs is the mean of the estimates from the last winSize blocks
   int maxEpochs;//window EM: maximum number of passes over the data
+  int polish;//window EM: then at most this many iterations of the accelerated EM on all sites
   char *outname;
   int win;
   int step;

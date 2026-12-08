@@ -34,6 +34,8 @@ emPars<float> *emp = NULL;
 
 double ttol = 1e-16; 
 int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
+const char *emIterName = "EM iteration";//what nEmIter counts, for the message when interrupted
+int emStepLik = 0;//1: emStep also sums the log likelihood of the sites into emPars.lik (window EM)
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
 
@@ -93,7 +95,7 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
 // normalizing all of inner (adding the zeros changes nothing). A site with wide
 // bands uses all of inner, which is faster when it touches most of it
 template <typename T>
-void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t start, size_t stop, int dim, double *inner)
+void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t start, size_t stop, int dim, double *inner, double *loglik=NULL)
 {
   for(int x=0; x<dim; x++)
     post[x] = 0.0;
@@ -154,6 +156,8 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double sum = 0;
       for(int x=0; x<dim; x++)
 	sum += inner[x];
+      if(loglik)
+	*loglik += log(sum);
       for(int x=0; x<dim; x++){
 	post[x] += inner[x]/sum;
 	inner[x] = 0;
@@ -166,6 +170,8 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
     double sum = 0;
     for(size_t i=0; i<touched.size(); i++)
       sum += inner[touched[i]];
+    if(loglik)
+      *loglik += log(sum);
     for(size_t i=0; i<touched.size(); i++){
       size_t x = touched[i];
       post[x] += inner[x]/sum;
@@ -211,7 +217,8 @@ template <typename T>
 void *emStep_slave(void *p)
 {
   emPars<T> &pars = emp[(size_t) p];
-  emStep<T>(pars.sfs, pars.gls, pars.post, pars.from, pars.to, pars.dim, pars.inner);
+  pars.lik = 0;
+  emStep<T>(pars.sfs, pars.gls, pars.post, pars.from, pars.to, pars.dim, pars.inner, emStepLik?&pars.lik:NULL);
   pthread_exit(NULL);
 }
 
@@ -565,11 +572,14 @@ void setThreadRange(int nThreads,size_t from,size_t to){
 
 //window EM (Rasmussen et al. 2022, winsfs). The sites are shuffled and split into nBlocks
 //blocks. For each block an EM step is done with the current sfs, and the current sfs is the
-//mean of the estimates from the last winSize blocks. After each epoch (all blocks) the log
-//likelihood per site of all sites is compared with the last epoch, stop when the change is
-//less than tole. Returns the log likelihood of all sites
+//mean of the estimates from the last winSize blocks. The log likelihood of an epoch (all
+//blocks) is the sum of the log likelihoods of the blocks, each with the sfs used for its EM
+//step (as winsfs, so no extra pass over the data). Stop when the log likelihood per site
+//changes less than tole between two epochs. Then polish iterations of the accelerated EM on
+//all sites remove the noise of the window (it is the mean of the estimates from only
+//winSize/nBlocks of the sites). Returns the log likelihood of all sites
 template <typename T>
-double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose){
+double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,int polish,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose){
   size_t nSites = bootnSites?bootnSites:gls[0]->x;
   if((size_t)nBlocks>nSites)
     nBlocks = nSites;
@@ -587,24 +597,22 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
   int atWin = 0;
   std::vector<double> post(dim);
 
-  setThreadRange(nThreads,0,nSites);
-  double oldLik = like_master<T>(nThreads)/nSites;
-  fprintf(stderr,"startlik(per site)=%f\n",oldLik);fflush(stderr);
-  if(verbose){
-    fprintf(stdout,"%d\t%f",-1,oldLik*nSites);
-    for(int i=0;i<dim;i++)
-      fprintf(stdout,"\t%f",sfs[i]);
-    fprintf(stdout,"\n");
-  }
+  //the first epoch is never the last, there is nothing to compare it with
+  double oldLik = -INFINITY;
   //the sfs and likelihood of the last whole epoch, given when interrupted
   std::vector<double> good(sfs,sfs+dim);
   double goodLik = oldLik;
   nEmIter = 0;
+  emIterName = "epoch";
+  emStepLik = 1;
 
   for(int ep=0;SIG_COND&&ep<maxEpochs;ep++){
+    double epochLik = 0;
     for(int b=0;SIG_COND&&b<nBlocks;b++){
       setThreadRange(nThreads,nSites*b/nBlocks,nSites*(b+1)/nBlocks);
       emStep_master<T>(&post[0],nThreads);
+      for(int i=0;i<nThreads;i++)
+        epochLik += emp[i].lik;
       normalize(&post[0],dim);
       memcpy(&window[(size_t)atWin*dim],&post[0],sizeof(double)*dim);
       atWin = (atWin+1)%winSize;
@@ -617,10 +625,7 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     }
     if(SIG_COND==0)
       break;
-    setThreadRange(nThreads,0,nSites);
-    double lik = like_master<T>(nThreads)/nSites;
-    if(SIG_COND==0)
-      break;
+    double lik = epochLik/nSites;
     memcpy(&good[0],sfs,sizeof(double)*dim);
     goodLik = lik;
     nEmIter = ep+1;
@@ -636,11 +641,23 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     if(diff<tole)
       break;
   }
+  emStepLik = 0;
   if(SIG_COND==0){
     memcpy(sfs,&good[0],sizeof(double)*dim);
     oldLik = goodLik;
   }
   destroy<T>(emp,nThreads);
+  double ret = oldLik*nSites;
+  if(SIG_COND&&polish>0){
+    fprintf(stderr,"\t-> Window EM done after %d epochs, will polish with up to %d iterations of the accelerated EM on all sites\n",nEmIter,polish);
+    int epochs = nEmIter;
+    emIterName = "accelerated EM iteration after window EM";
+    ret = emAccl<T>(sfs,1e-10,polish,nThreads,dim,gls,1,verbose);
+    if(SIG_COND==0&&nEmIter==0){//interrupted before the first iteration: the sfs is the window EM sfs
+      nEmIter = epochs;
+      emIterName = "epoch";
+    }
+  }
   //freeing the rows in shuffled order is slow (2 min for 2x10^8 rows), so put them back in the
   //order of their addresses. The sites of the populations no longer match, but the rows are
   //not used again before the next sites are read into them
@@ -815,7 +832,7 @@ int main_opt(args *arg){
       if(arg->emAccl==0)
         lik = em<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->verbose);
       else if(arg->emAccl==2)
-        lik = emWindow<float>(sfs,arg->tole,arg->maxEpochs,arg->nBlocks,arg->winSize,arg->nThreads,ndim,gls,arg->verbose);
+        lik = emWindow<float>(sfs,arg->tole,arg->maxEpochs,arg->nBlocks,arg->winSize,arg->polish,arg->nThreads,ndim,gls,arg->verbose);
       else
         lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
 
@@ -835,7 +852,7 @@ int main_opt(args *arg){
       fprintf(stdout,"\n");
       fflush(stdout);
       if(SIG_COND==0){
-        fprintf(stderr,"\t-> Interrupted: the sfs is from %s %d (likelihood %f) and has not converged, it can be continued with -sfs\n",arg->emAccl==2?"epoch":"EM iteration",nEmIter,lik);
+        fprintf(stderr,"\t-> Interrupted: the sfs is from %s %d (likelihood %f) and has not converged, it can be continued with -sfs\n",emIterName,nEmIter,lik);
         exit(1);
       }
       //on stderr, stdout is the sfs file

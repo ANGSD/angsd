@@ -85,7 +85,7 @@ check "-em window -nSites 10" "10 10 10 " ${A} -em window -nSites 10 -seed 3
 check "-em window 2d -fold 1" "27 " ${A} ${B} -em window -fold 1 -seed 3
 check "-em window -bootstrap 2" "30 30 " ${A} -em window -bootstrap 2 -seed 3
 check "-em window -bootstrap 2 -resample_chr 1" "27 27 " ${A} ${B} -em window -bootstrap 2 -resample_chr 1 -seed 3
-for a in "-em foo" "-m 3" "-m -1" "-m x" "-emaccl 3" "-em window -nblocks 0" "-em window -nblocks 10 -window 11" "-em window -epochs 0"; do
+for a in "-em foo" "-m 3" "-m -1" "-m x" "-emaccl 3" "-em window -nblocks 0" "-em window -nblocks 10 -window 11" "-em window -epochs 0" "-em window -polish -1"; do
 	${REALSFS} ${A} ${a} > /dev/null 2>> ${LOG}
 	e=$?
 	if [[ ${e} -ne 1 ]]; then
@@ -124,14 +124,21 @@ for m in 0 1; do
 	fi
 done
 
-#window EM: the same sfs for the same seed (also with other -P), and close to the accelerated EM
+#window EM: the same sfs for the same seed (also with other -P: exactly without -polish, the accelerated
+#EM of -polish sums the threads in another order, so up to rounding with it), and close to the accelerated EM
 seq 1 20000 | awk '{srand($1); k=int(rand()*21); printf "1\t%s", $1; for(i=0;i<=20;i++) printf "\t%s", (i==k)?0:-2; print ""}' > ${RESDIR}/long.txt
 mksaf long 20
 L=${RESDIR}/long.saf.idx
-${REALSFS} ${L} -em window -seed 5 -P 3 > ${RESDIR}/w1.sfs 2>> ${LOG}
-${REALSFS} ${L} -em window -seed 5 -P 1 > ${RESDIR}/w2.sfs 2>> ${LOG}
+${REALSFS} ${L} -em window -polish 0 -seed 5 -P 3 > ${RESDIR}/w1.sfs 2>> ${LOG}
+${REALSFS} ${L} -em window -polish 0 -seed 5 -P 1 > ${RESDIR}/w2.sfs 2>> ${LOG}
 if ! cmp -s ${RESDIR}/w1.sfs ${RESDIR}/w2.sfs; then
-	problem "-em window -seed 5 gave different sfs with -P 3 and -P 1"
+	problem "-em window -polish 0 -seed 5 gave different sfs with -P 3 and -P 1"
+fi
+${REALSFS} ${L} -em window -seed 5 -P 3 > ${RESDIR}/p1.sfs 2>> ${LOG}
+${REALSFS} ${L} -em window -seed 5 -P 1 > ${RESDIR}/p2.sfs 2>> ${LOG}
+d=$(paste <(tr ' ' '\n' < ${RESDIR}/p1.sfs) <(tr ' ' '\n' < ${RESDIR}/p2.sfs) | awk 'NF==2{d=$1-$2; if(d<0)d=-d; if(d>m)m=d} END{printf "%d", (m>0.001)}')
+if [[ "${d}" != "0" ]]; then
+	problem "-em window -seed 5 gave sfs that differ by more than 0.001 with -P 3 and -P 1"
 fi
 ${REALSFS} ${L} -seed 5 -maxiter 1000 > ${RESDIR}/accl.sfs 2>> ${LOG}
 d=$(paste <(tr ' ' '\n' < ${RESDIR}/w1.sfs) <(tr ' ' '\n' < ${RESDIR}/accl.sfs) | awk 'NF==2{d+=($1>$2?$1-$2:$2-$1); s+=$2} END{printf "%d", (50*d/s>2)}')
@@ -154,6 +161,10 @@ for m in "-m 0" "-m 1" "-em window -epochs 100000000"; do
 	n=$(awk '{s=0; for(i=1;i<=NF;i++) s+=$i; printf "%.0f ", s}' ${RESDIR}/int.sfs)
 	if [[ "${n}" != "20000 " ]]; then
 		problem "ctrl+c with -m ${m} wrote sfs with '${n}' sites, not one with 20000"
+	fi
+	#window EM gives the log likelihood of the epoch, the sum over the blocks each with its own sfs (as winsfs)
+	if [[ "${m}" == -em* ]]; then
+		continue
 	fi
 	lik=$(grep "Interrupted: the sfs is from" ${RESDIR}/err.txt | sed 's/.*(likelihood \([-0-9.]*\)).*/\1/')
 	startlik=$(${REALSFS} ${RESDIR}/long.saf.idx -sfs ${RESDIR}/int.sfs -maxiter 0 -P 1 2>&1 > /dev/null | grep "^startlik=" | cut -d= -f2)

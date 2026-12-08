@@ -1125,6 +1125,7 @@ int main(int argc,char **argv)
     fprintf(stderr, "\t-nblocks 500\t\t(-em window: the sites are shuffled and split into this many blocks)\n");
     fprintf(stderr, "\t-window 100\t\t(-em window: the SFS is the mean of the estimates from the last N blocks; default nblocks/5)\n");
     fprintf(stderr, "\t-epochs 100\t\t(-em window: maximum number of passes over all sites)\n");
+    fprintf(stderr, "\t-polish 10\t\t(-em window: then at most this many iterations of the accelerated EM on all sites; 0 = only window EM, as winsfs)\n");
     fprintf(stderr, "\t-fold 0\t\t\t(0 = unfolded SFS; 1 = folded SFS)\n");
     fprintf(stderr, "\t-nsites 0\t\t(0 = use all sites; N = estimate an SFS for each block of N sites, one per line)\n");
     fprintf(stderr, "\t-onlyonce 0\t\t(1 = with -nsites, only the first block)\n");
@@ -1163,12 +1164,14 @@ int main(int argc,char **argv)
     fprintf(stderr,"\t./realSFS deme1.saf.idx deme2.saf.idx -em window -seed 1\n\n");
     fprintf(stderr,"\t#window EM with 1000 blocks, the mean of the last 200, and at most 20 passes over the data\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx -em window -nblocks 1000 -window 200 -epochs 20\n\n");
+    fprintf(stderr,"\t#only window EM, as the winsfs program (no accelerated EM iterations at the end)\n");
+    fprintf(stderr,"\t./realSFS deme.saf.idx -em window -polish 0\n\n");
     fprintf(stderr,"\t#regular EM without acceleration\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx -em em\n");
     fprintf(stderr, "Notes:\n");
     fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). With -bootstrap N the output is N bootstrap replicates, one per line, and not the MLE (run without -bootstrap for the MLE).\n");
     fprintf(stderr, "\tWindow EM (-em window or -m 2) is the winsfs method: Rasmussen et al. 2022, Genetics 222(4):iyac148, https://doi.org/10.1093/genetics/iyac148 (https://github.com/malthesr/winsfs). With low depth data the regular and accelerated EM overfit: with more iterations the SFS gets a zigzag pattern (neighbouring bins alternate between too high and too low). Window EM reduces this overfitting, and it usually needs fewer passes over the data. With high depth data the regular and accelerated EM are slightly more precise.\n");
-    fprintf(stderr, "\tHow window EM works: the sites are shuffled in memory (-seed) and split into -nblocks blocks. An EM step is done for each block, and the SFS is the mean of the estimates from the last -window blocks. It starts from a flat SFS (or -sfs) and stops when the log likelihood per site changes less than -tole between two passes over the data (epochs), or after -epochs passes.\n\n");
+    fprintf(stderr, "\tHow window EM works: the sites are shuffled in memory (-seed) and split into -nblocks blocks. An EM step is done for each block, and the SFS is the mean of the estimates from the last -window blocks. It starts from a flat SFS (or -sfs) and stops when the log likelihood per site changes less than -tole between two passes over the data (epochs), or after -epochs passes. The log likelihood of an epoch is the sum over the blocks, each with the SFS used for its EM step (as winsfs). The SFS of window EM is the mean of the estimates from only -window/-nblocks of the sites, so it has some sampling noise (about 1%% of the polymorphic sites with 100 Mb of data, less with more data). At the end up to -polish iterations of the accelerated EM on all sites remove most of this noise, they are too few to give the zigzag pattern.\n\n");
     return 0;
   }
   ++argv;

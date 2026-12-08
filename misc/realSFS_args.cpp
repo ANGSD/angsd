@@ -28,6 +28,7 @@ args * getArgs(int argc,char **argv){
   p->nBlocks =500;
   p->winSize =-1;//blocks/5
   p->maxEpochs =100;
+  p->polish =10;
   p->outname = NULL;
   p->start=p->stop=-1;
   p->win=p->step=-1;
@@ -115,6 +116,8 @@ args * getArgs(int argc,char **argv){
       p->winSize = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-epochs"))
       p->maxEpochs = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-polish"))
+      p->polish = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-seed"))
       p->seed = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-onlyonce"))
@@ -160,13 +163,17 @@ args * getArgs(int argc,char **argv){
       fprintf(stderr,"\t-> -nblocks, -window and -epochs must be at least 1\n");
       exit(1);
     }
+    if(p->polish<0){
+      fprintf(stderr,"\t-> -polish must be 0 or more\n");
+      exit(1);
+    }
     if(p->winSize==-1)
       p->winSize = p->nBlocks/5>0?p->nBlocks/5:1;
     if(p->winSize>p->nBlocks){
       fprintf(stderr,"\t-> -window (%d) can't be larger than -nblocks (%d)\n",p->winSize,p->nBlocks);
       exit(1);
     }
-    fprintf(stderr,"\t-> Window EM: blocks:%d window:%d epochs:%d tole(per site):%e\n",p->nBlocks,p->winSize,p->maxEpochs,p->tole);
+    fprintf(stderr,"\t-> Window EM: blocks:%d window:%d epochs:%d tole(per site):%e polish:%d\n",p->nBlocks,p->winSize,p->maxEpochs,p->tole,p->polish);
   }
   for(int i=0;(p->saf.size()>1||p->fl!=NULL)&&(i<p->saf.size());i++)
     p->saf[i]->kind =2;
