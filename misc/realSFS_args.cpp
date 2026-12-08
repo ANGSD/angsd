@@ -85,10 +85,17 @@ args * getArgs(int argc,char **argv){
       p->nSites = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-block"))
       p->nSites = atol(argval(argv));
-    else  if(!strcasecmp(*argv,"-m"))
-      p->emAccl = atoi(argval(argv));
-    else  if(!strcasecmp(*argv,"-emaccl"))
-      p->emAccl = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-m")||!strcasecmp(*argv,"-emaccl")){
+      char *opt = *argv;
+      char *val = argval(argv);
+      char *end = NULL;
+      long m = strtol(val,&end,10);
+      if(*val=='\0'||*end!='\0'||m<0||m>2){
+        fprintf(stderr,"\t-> %s must be 0 (regular EM), 1 (accelerated EM) or 2 (window EM), not \'%s\'\n",opt,val);
+        exit(1);
+      }
+      p->emAccl = m;
+    }
     else  if(!strcasecmp(*argv,"-em")){
       char *val = argval(argv);
       if(!strcasecmp(val,"em"))

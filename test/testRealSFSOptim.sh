@@ -8,7 +8,7 @@
 #  - overflow the stack for -m 0 with a large sfs (101^3 values)
 #  - on ctrl+c write an sfs from part of the sites with exit 0. Now the sfs of
 #    the last whole EM iteration is written and it exits with 1
-# And window EM (-em window, realSFS winsfs): the same blocks of sites, 2d, -fold,
+# And window EM (-em window): the same blocks of sites, 2d, -fold,
 # -bootstrap, the same result for the same -seed, close to the accelerated EM,
 # and errors for bad -em, -nblocks, -window and -epochs
 # The saf files are made with text2saf.
@@ -78,12 +78,14 @@ check "-nSites 15" "15 15 " ${A} -nSites 15 -seed -1
 check "-nSites 7" "7 7 7 7 2 " ${A} -nSites 7 -seed -1
 check "-r 2 -nSites 5" "5 5 " ${A} -r 2 -nSites 5 -seed -1
 check "-em window" "30 " ${A} -em window -seed 3
+if ! cmp -s <(${REALSFS} ${A} -em window -seed 3 2>/dev/null) <(${REALSFS} ${A} -m 2 -seed 3 2>/dev/null); then
+	problem "-m 2 and -em window gave different sfs"
+fi
 check "-em window -nSites 10" "10 10 10 " ${A} -em window -nSites 10 -seed 3
-check "winsfs -nSites 10" "10 10 10 " winsfs ${A} -nSites 10 -seed 3
 check "-em window 2d -fold 1" "27 " ${A} ${B} -em window -fold 1 -seed 3
 check "-em window -bootstrap 2" "30 30 " ${A} -em window -bootstrap 2 -seed 3
 check "-em window -bootstrap 2 -resample_chr 1" "27 27 " ${A} ${B} -em window -bootstrap 2 -resample_chr 1 -seed 3
-for a in "-em foo" "-em window -nblocks 0" "-em window -nblocks 10 -window 11" "-em window -epochs 0"; do
+for a in "-em foo" "-m 3" "-m -1" "-m x" "-emaccl 3" "-em window -nblocks 0" "-em window -nblocks 10 -window 11" "-em window -epochs 0"; do
 	${REALSFS} ${A} ${a} > /dev/null 2>> ${LOG}
 	e=$?
 	if [[ ${e} -ne 1 ]]; then
@@ -122,15 +124,14 @@ for m in 0 1; do
 	fi
 done
 
-#window EM: the same sfs for the same seed (also with other -P and as 'winsfs'), and close to the accelerated EM
+#window EM: the same sfs for the same seed (also with other -P), and close to the accelerated EM
 seq 1 20000 | awk '{srand($1); k=int(rand()*21); printf "1\t%s", $1; for(i=0;i<=20;i++) printf "\t%s", (i==k)?0:-2; print ""}' > ${RESDIR}/long.txt
 mksaf long 20
 L=${RESDIR}/long.saf.idx
 ${REALSFS} ${L} -em window -seed 5 -P 3 > ${RESDIR}/w1.sfs 2>> ${LOG}
 ${REALSFS} ${L} -em window -seed 5 -P 1 > ${RESDIR}/w2.sfs 2>> ${LOG}
-${REALSFS} winsfs ${L} -seed 5 -P 2 > ${RESDIR}/w3.sfs 2>> ${LOG}
-if ! cmp -s ${RESDIR}/w1.sfs ${RESDIR}/w2.sfs || ! cmp -s ${RESDIR}/w1.sfs ${RESDIR}/w3.sfs; then
-	problem "-em window -seed 5 gave different sfs with -P 3, -P 1 and winsfs"
+if ! cmp -s ${RESDIR}/w1.sfs ${RESDIR}/w2.sfs; then
+	problem "-em window -seed 5 gave different sfs with -P 3 and -P 1"
 fi
 ${REALSFS} ${L} -seed 5 -maxiter 1000 > ${RESDIR}/accl.sfs 2>> ${LOG}
 d=$(paste <(tr ' ' '\n' < ${RESDIR}/w1.sfs) <(tr ' ' '\n' < ${RESDIR}/accl.sfs) | awk 'NF==2{d+=($1>$2?$1-$2:$2-$1); s+=$2} END{printf "%d", (50*d/s>2)}')

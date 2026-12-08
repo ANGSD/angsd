@@ -1116,19 +1116,19 @@ int main(int argc,char **argv)
     fprintf(stderr, "\t-sites FILE\t\t(use only these sites: 'chr pos' per line, index the file first with 'angsd sites index FILE')\n");
     fprintf(stderr, "\t-P 4\t\t\t(number of threads for the EM and for reading the saf files; -cores is the same)\n");
     fprintf(stderr, "\t-tole 1e-10\t\t(stop the EM when the log likelihood improves less than this; -em window: 2e-7, per site)\n");
-    fprintf(stderr, "\t-maxiter 100\t\t(maximum number of EM iterations)\n");
+    fprintf(stderr, "\t-maxiter 100\t\t(maximum number of EM iterations; not used by -em window, see -epochs)\n");
     fprintf(stderr, "\t-sfs FILE\t\t(start values for the EM: an SFS on one line, e.g. the output of an earlier run)\n");
     fprintf(stderr, "\t-bootstrap 0\t\t(number of bootstrap replicates)\n");
     fprintf(stderr, "\t-resample_chr 0\t\t(0 = bootstrap sites; 1 = bootstrap chromosomes/contigs)\n");
-    fprintf(stderr, "\t-em accel\t\t(em = regular EM; accel = accelerated EM; window = window EM as winsfs, see below)\n");
-    fprintf(stderr, "\t-emaccl 1\t\t(0 = regular EM; 1 = accelerated EM; -m is the same)\n");
+    fprintf(stderr, "\t-m 1\t\t\t(0 = regular EM; 1 = accelerated EM; 2 = window EM as winsfs, see below; -emaccl is the same)\n");
+    fprintf(stderr, "\t-em accel\t\t(the same as -m with names: em = 0; accel = 1; window = 2. If both are given, the last one is used)\n");
     fprintf(stderr, "\t-nblocks 500\t\t(-em window: the sites are shuffled and split into this many blocks)\n");
-    fprintf(stderr, "\t-window 100\t\t(-em window: the SFS is the mean of the estimates from the last N blocks; default blocks/5)\n");
+    fprintf(stderr, "\t-window 100\t\t(-em window: the SFS is the mean of the estimates from the last N blocks; default nblocks/5)\n");
     fprintf(stderr, "\t-epochs 100\t\t(-em window: maximum number of passes over all sites)\n");
     fprintf(stderr, "\t-fold 0\t\t\t(0 = unfolded SFS; 1 = folded SFS)\n");
     fprintf(stderr, "\t-nsites 0\t\t(0 = use all sites; N = estimate an SFS for each block of N sites, one per line)\n");
     fprintf(stderr, "\t-onlyonce 0\t\t(1 = with -nsites, only the first block)\n");
-    fprintf(stderr, "\t-seed 0\t\t\t(random seed for start values and bootstrap; 0 = from the clock; -1 = flat start values and a fixed seed)\n");
+    fprintf(stderr, "\t-seed 0\t\t\t(random seed for start values, bootstrap and the shuffling of sites in -em window; 0 = from the clock; -1 = flat start values and a fixed seed. -em window always starts flat)\n");
     fprintf(stderr, "\t-whichFst 0\t\t(the Fst written to stderr for 2 populations: 0 = Reynolds; 1 = Bhatia/Hudson)\n");
     fprintf(stderr, "\t-v 0\t\t\t(1 = also write the log likelihood and the SFS (as probabilities) of every EM iteration to stdout)\n");
     fprintf(stderr, "Subcommands:\n");
@@ -1141,7 +1141,6 @@ int main(int argc,char **argv)
     fprintf(stderr, "\tprint_header\t\t(print SAF index information)\n");
     fprintf(stderr, "\tsaf2theta\t\t(create inputs for theta calculation in bands)\n");
     fprintf(stderr, "\ttext2saf\t\t(convert text saffile to binary safv4 file)\n");
-    fprintf(stderr, "\twinsfs\t\t\t(the same as 'realSFS -em window')\n");
     fprintf(stderr, "Examples:\n");
     fprintf(stderr,"\t#one-dimensional SFS\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx\n\n");
@@ -1157,11 +1156,19 @@ int main(int argc,char **argv)
     fprintf(stderr,"\t./realSFS deme.saf.idx -r chr2:135000000-140000000\n\n");
     fprintf(stderr,"\t#generate 100 bootstrap replicates of SFS by resampling contigs\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx -bootstrap 100 -resample_chr 1\n\n");
-    fprintf(stderr,"\t#two-dimensional SFS with window EM\n");
-    fprintf(stderr,"\t./realSFS deme1.saf.idx deme2.saf.idx -em window -P 8\n");
+    fprintf(stderr,"\t#one-dimensional SFS with window EM (winsfs), e.g. for low depth data (-m 2 is the same as -em window)\n");
+    fprintf(stderr,"\t./realSFS deme.saf.idx -em window\n");
+    fprintf(stderr,"\t./realSFS deme.saf.idx -m 2\n\n");
+    fprintf(stderr,"\t#two-dimensional SFS with window EM, the same shuffling of the sites every run\n");
+    fprintf(stderr,"\t./realSFS deme1.saf.idx deme2.saf.idx -em window -seed 1\n\n");
+    fprintf(stderr,"\t#window EM with 1000 blocks, the mean of the last 200, and at most 20 passes over the data\n");
+    fprintf(stderr,"\t./realSFS deme.saf.idx -em window -nblocks 1000 -window 200 -epochs 20\n\n");
+    fprintf(stderr,"\t#regular EM without acceleration\n");
+    fprintf(stderr,"\t./realSFS deme.saf.idx -em em\n");
     fprintf(stderr, "Notes:\n");
     fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). With -bootstrap N the output is N bootstrap replicates, one per line, and not the MLE (run without -bootstrap for the MLE).\n");
-    fprintf(stderr, "\tWindow EM (-em window, Rasmussen et al. 2022, https://github.com/malthesr/winsfs): the sites are shuffled in memory (-seed) and split into -nblocks blocks. An EM step is done for each block, and the SFS is the mean of the estimates from the last -window blocks. It starts from a flat SFS (or -sfs) and stops when the log likelihood per site changes less than -tole between two passes over the data (epochs), or after -epochs passes.\n\n");
+    fprintf(stderr, "\tWindow EM (-em window or -m 2) is the winsfs method: Rasmussen et al. 2022, Genetics 222(4):iyac148, https://doi.org/10.1093/genetics/iyac148 (https://github.com/malthesr/winsfs). With low depth data the regular and accelerated EM overfit: with more iterations the SFS gets a zigzag pattern (neighbouring bins alternate between too high and too low). Window EM reduces this overfitting, and it usually needs fewer passes over the data. With high depth data the regular and accelerated EM are slightly more precise.\n");
+    fprintf(stderr, "\tHow window EM works: the sites are shuffled in memory (-seed) and split into -nblocks blocks. An EM step is done for each block, and the SFS is the mean of the estimates from the last -window blocks. It starts from a flat SFS (or -sfs) and stops when the log likelihood per site changes less than -tole between two passes over the data (epochs), or after -epochs passes.\n\n");
     return 0;
   }
   ++argv;
@@ -1194,25 +1201,8 @@ int main(int argc,char **argv)
   }
   else if(!strcasecmp(*argv,"winsfs"))
   {
-    if(argc==1){
-      fprintf(stderr,"Usage:\n\trealSFS winsfs [options] deme1.saf.idx [deme2.saf.idx ...]\n");
-      fprintf(stderr,"\tThe same as 'realSFS [options] deme1.saf.idx [deme2.saf.idx ...] -em window', see 'realSFS' for the options\n");
-      fprintf(stderr,"\t(-nblocks -window -epochs -tole -P -sfs -fold -seed -r -sites -nsites -bootstrap)\n");
-      return 0;
-    }
-    //the same as the main program with -em window first, so later options can change it
-    std::vector<char*> wargv;
-    wargv.push_back((char*)"-em");
-    wargv.push_back((char*)"window");
-    for(int i=1;i<argc;i++)
-      wargv.push_back(argv[i]);
-    wargv.push_back(NULL);
-    args *arg = getArgs(wargv.size()-1,&wargv[0]);
-    if(arg->saf.size()==0){
-      fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
-      exit(1);
-    }
-    main_opt<float>(arg);
+    fprintf(stderr,"\t-> 'realSFS winsfs' has been removed, use 'realSFS -em window' for window EM as winsfs\n");
+    exit(1);
   }
   else if(!strcasecmp(*argv,"print_header"))
     print_header(--argc,++argv);
