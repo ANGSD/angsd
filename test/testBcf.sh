@@ -118,10 +118,43 @@ fi
 
 #-doMcall can give more than one ALT. It needs -ref, the random reference of the
 #same length in thetacat/ is used, so many sites have reads with 2 other bases
-if ${ANGSD} -bam bamlikes/bam.filelist -ref thetacat/ref.fa -doMcall 1 ${ARGS} -out ${RESDIR}/mcall >> ${LOG} 2>&1; then
+if ${ANGSD} -bam bamlikes/bam.filelist -ref thetacat/ref.fa -doMcall 1 ${ARGS} -doGlf 4 -out ${RESDIR}/mcall >> ${LOG} 2>&1; then
 	checkad mcall mcall
 	if ! grep -q 'more than one ALT' ${RESDIR}/mcall.adcheck || grep -q ' 0 records with more than one ALT' ${RESDIR}/mcall.adcheck; then
 		problem "-doMcall gave no records with more than one ALT, so they are not tested"
+	fi
+	#GL/PL must have one value per genotype of the REF,ALT alleles in the vcf order
+	#(a0a0,a0a1,a1a1,a0a2,...), here checked against the 10 likelihoods from -doGlf 4.
+	#GP only for the major/minor genotypes, so only when REF,ALT are the major and minor (issue 708)
+	gunzip -c ${RESDIR}/mcall.glf.gz > ${RESDIR}/mcall.glf
+	if ! awk -F'\t' '
+		BEGIN{b["A"]=0;b["C"]=1;b["G"]=2;b["T"]=3
+			n=0; for(x=0;x<4;x++) for(y=x;y<4;y++){mm[x,y]=n; mm[y,x]=n; n++}}
+		FILENAME~/glf$/{for(i=3;i<=NF;i++) gl[$1":"$2,i-3]=$i; next}
+		FILENAME~/mafs$/{maj[$1":"$2]=$3; mi[$1":"$2]=$4; next}
+		/^#/{next}
+		{
+			k=$1":"$2
+			nal=1; al[1]=$4
+			if($5!=".") nal+=split($5,alt,",")
+			for(i=2;i<=nal;i++) al[i]=alt[i-1]
+			ng=nal*(nal+1)/2
+			nf=split($9,f,":"); delete c
+			for(i=1;i<=nf;i++) c[f[i]]=i
+			isMM=(nal==2&&((al[1]==maj[k]&&al[2]==mi[k])||(al[1]==mi[k]&&al[2]==maj[k])))
+			if(("GP" in c)!=isMM){print k": REF,ALT "$4","$5" major,minor "maj[k]","mi[k]" and GP in FORMAT is "("GP" in c); bad++}
+			for(j=10;j<=NF;j++){
+				split($j,v,":"); s=j-10
+				if(split(v[c["GL"]],g,",")!=ng||split(v[c["PL"]],p,",")!=ng){print k" sample "s": "nal" alleles but GL "v[c["GL"]]" PL "v[c["PL"]]; bad++; continue}
+				if(g[1]==".") continue
+				max=-1e300; n=0
+				for(bb=1;bb<=nal;bb++) for(a=1;a<=bb;a++){n++; e[n]=gl[k,10*s+mm[b[al[a]],b[al[bb]]]]; if(e[n]>max) max=e[n]}
+				for(i=1;i<=ng;i++){d=(e[i]-max)/log(10)-g[i]; if(d<0)d=-d; if(d>0.01){print k" sample "s": GL "v[c["GL"]]" is not from the likelihoods"; bad++; break}}
+				checked++
+			}
+		}
+		END{print checked" sample GL values checked"; exit (bad>0||checked==0)}' ${RESDIR}/mcall.glf ${RESDIR}/mcall.mafs ${RESDIR}/mcall.vcf >> ${LOG} 2>&1; then
+		problem "-doMcall: GL/PL/GP are not for the REF,ALT alleles"
 	fi
 else
 	problem "-doMcall exited with an error"

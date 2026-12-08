@@ -252,6 +252,18 @@ void abcWriteBcf::print(funkyPars *pars){
       bcf_update_genotypes(hdr, rec, tmpia, bcf_hdr_nsamples(hdr)*2); 
       free(tmpia);
     }
+    //the alleles of the record (REF,ALT), AD, GL and PL are given for these
+    int als[4];
+    int nals = 0;
+    if(mcall!=NULL){
+      als[nals++] = mcall->als[4*s];
+      for(int i=1;i<4&&mcall->als[4*s+i]!=4;i++)
+	als[nals++] = mcall->als[4*s+i];
+    }else{
+      als[nals++] = pars->major[s];
+      als[nals++] = pars->minor[s];
+    }
+
     if(pars->counts){
       int32_t *tmpfa = (int32_t*)malloc(sizeof(int32_t)*bcf_hdr_nsamples(hdr));
       suint *ary=pars->counts[s];
@@ -261,16 +273,6 @@ void abcWriteBcf::print(funkyPars *pars){
       free(tmpfa);
 
       //AD: the depth of each allele, in the order of the alleles in the record (REF,ALT)
-      int als[4];
-      int nals = 0;
-      if(mcall!=NULL){
-	als[nals++] = mcall->als[4*s];
-	for(int i=1;i<4&&mcall->als[4*s+i]!=4;i++)
-	  als[nals++] = mcall->als[4*s+i];
-      }else{
-	als[nals++] = pars->major[s];
-	als[nals++] = pars->minor[s];
-      }
       int32_t *ad = (int32_t*)malloc(sizeof(int32_t)*nals*bcf_hdr_nsamples(hdr));
       for(int i=0;i<bcf_hdr_nsamples(hdr);i++)
 	for(int a=0;a<nals;a++)
@@ -279,41 +281,52 @@ void abcWriteBcf::print(funkyPars *pars){
       free(ad);
     }
     if(pars->likes && pars->likes[s]){
-      float *tmpfa  =   (float*)malloc(3*bcf_hdr_nsamples(hdr)*sizeof(float  ));
-      int32_t *tmpi = (int32_t*)malloc(3*bcf_hdr_nsamples(hdr)*sizeof(int32_t));
+      //one value per genotype of the alleles of the record, in the vcf order (a0a0,a0a1,a1a1,a0a2,a1a2,a2a2,...)
+      int ng = nals*(nals+1)/2;
+      int gt[10];//index of each genotype in the 10 likes, -1 when an allele is N
+      int g = 0;
+      for(int b=0;b<nals;b++)
+	for(int a=0;a<=b;a++)
+	  gt[g++] = (als[a]<4&&als[b]<4) ? angsd::majorminor[als[a]][als[b]] : -1;
 
-      int major = pars->major[s];
-      int minor = pars->minor[s];
-      aio::doAssert(major!=4&&minor!=4);
+      float *tmpfa  =   (float*)malloc(ng*bcf_hdr_nsamples(hdr)*sizeof(float  ));
+      int32_t *tmpi = (int32_t*)malloc(ng*bcf_hdr_nsamples(hdr)*sizeof(int32_t));
       for(int i=0;i<bcf_hdr_nsamples(hdr);i++){
-	if(noData(pars->likes[s]+i*10)){
-	  for(int j=0;j<3;j++){
-	    bcf_float_set_missing(tmpfa[i*3+j]);
-	    tmpi[i*3+j] = bcf_int32_missing;
+	int hasN = 0;
+	for(int j=0;j<ng;j++)
+	  if(gt[j]==-1)
+	    hasN = 1;
+	if(hasN||noData(pars->likes[s]+i*10)){
+	  for(int j=0;j<ng;j++){
+	    bcf_float_set_missing(tmpfa[i*ng+j]);
+	    tmpi[i*ng+j] = bcf_int32_missing;
 	  }
 	  continue;
 	}
-	double val[3];
-	val[0] = pars->likes[s][i*10+angsd::majorminor[major][major]];
-	val[1] = pars->likes[s][i*10+angsd::majorminor[major][minor]];
-	val[2] = pars->likes[s][i*10+angsd::majorminor[minor][minor]];
-	
+	double val[10];
+	int allInf = 1;
+	for(int j=0;j<ng;j++){
+	  val[j] = pars->likes[s][i*10+gt[j]];
+	  if(!std::isinf(val[j]))
+	    allInf = 0;
+	}
 	//fixed awkward case where all gls are -Inf, should only happen with -gl 6
-	if(std::isinf(val[0])&&std::isinf(val[1])&&std::isinf(val[2]))
-	  val[0]=val[1]=val[2]=0;
-	//scale to the most likely of the 3 genotypes, as the header says (the likes are scaled over all 10)
-	angsd::logrescale(val,3);
-	for(int j=0;j<3;j++){
-	  tmpfa[i*3+j] = val[j]/M_LN10;
+	if(allInf)
+	  for(int j=0;j<ng;j++)
+	    val[j] = 0;
+	//scale to the most likely of the genotypes, as the header says (the likes are scaled over all 10)
+	angsd::logrescale(val,ng);
+	for(int j=0;j<ng;j++){
+	  tmpfa[i*ng+j] = val[j]/M_LN10;
 	  double tmptmp = -10.0*val[j]/M_LN10;
 	  //a likelihood of 0 (-inf) would overflow the integer
 	  if(!(tmptmp<MAXPL))
 	    tmptmp = MAXPL;
-	  tmpi[i*3+j] = (int32_t) round(tmptmp);
+	  tmpi[i*ng+j] = (int32_t) round(tmptmp);
 	}
       }
-      bcf_update_format_float(hdr, rec, "GL", tmpfa,3*bcf_hdr_nsamples(hdr) );
-      bcf_update_format_int32(hdr, rec, "PL", tmpi,3*bcf_hdr_nsamples(hdr) );
+      bcf_update_format_float(hdr, rec, "GL", tmpfa,ng*bcf_hdr_nsamples(hdr) );
+      bcf_update_format_int32(hdr, rec, "PL", tmpi,ng*bcf_hdr_nsamples(hdr) );
       free(tmpfa);
       free(tmpi);
     }
@@ -322,11 +335,19 @@ void abcWriteBcf::print(funkyPars *pars){
       float *ebd = cnts->ebd[s];
       bcf_update_format_float(hdr, rec, "EBD",ebd ,4*bcf_hdr_nsamples(hdr) );
     }
-    if(pars->post&&pars->post[s]) {
+    //-doPost only gives the posteriors of the major/minor genotypes, so GP is only
+    //written when the alleles of the record are the major and minor (in either order)
+    int gpFlip = -1;
+    if(nals==2&&als[0]==pars->major[s]&&als[1]==pars->minor[s])
+      gpFlip = 0;
+    else if(nals==2&&als[0]==pars->minor[s]&&als[1]==pars->major[s])
+      gpFlip = 1;
+    if(pars->post&&pars->post[s]&&gpFlip!=-1) {
       float *tmpfa  =   (float*)malloc(3*bcf_hdr_nsamples(hdr)*sizeof(float  ));
-      for(int i=0;i<3*bcf_hdr_nsamples(hdr);i++)
-	tmpfa[i] = pars->post[s][i];
-      
+      for(int i=0;i<bcf_hdr_nsamples(hdr);i++)
+	for(int j=0;j<3;j++)
+	  tmpfa[3*i+j] = pars->post[s][3*i+(gpFlip?2-j:j)];
+
       for(int i=0;i<bcf_hdr_nsamples(hdr);i++)
 	if(tmpfa[3*i]+tmpfa[3*i+1]+tmpfa[3*i+2]==0||(pars->likes&&pars->likes[s]&&noData(pars->likes[s]+i*10))){
 	  bcf_float_set_missing(tmpfa[3*i]);
