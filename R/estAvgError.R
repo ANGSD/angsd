@@ -462,6 +462,10 @@ FILEERRORTRANS<-paste(out,".ErrorCorr.TransRem",".txt",sep="")
 
 outDataTotal <- as.matrix(fread(input=angsdFile,sep="\t",showProgress=TRUE,header=TRUE,data.table=TRUE))
 lenList = length(outDataTotal[,1])
+if(lenList < 2*numComb){
+    cat("Error: ",angsdFile," has ",lenList/numComb," blocks with ABBA or BABA sites, the jackknife needs at least 2. Use more data or a smaller -blockSize\n",sep="")
+    q("no",status=1)
+}
 
 for(idComb in 1:numComb){
     
