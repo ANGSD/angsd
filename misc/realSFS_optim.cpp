@@ -538,6 +538,118 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
   return oldLik;
 }
 
+//Fisher-Yates shuffle of the order of the sites, the same order for all populations. With
+//-bootstrap the list of sampled sites is shuffled, otherwise the rows of the matrices are swapped
+//(no copy of the data, readGL reallocates a row if it is too short for the next site)
+template <typename T>
+void shuffleSites(std::vector<Matrix<T> *> &gls,size_t nSites){
+  for(size_t i=nSites-1;i>0;i--){
+    size_t r = ((size_t)lrand48()<<31)|(size_t)lrand48();//lrand48 gives 31 bits
+    size_t j = r%(i+1);
+    if(bootstrap)
+      std::swap(bootstrap[i],bootstrap[j]);
+    else
+      for(size_t p=0;p<gls.size();p++)
+        std::swap(gls[p]->mat[i],gls[p]->mat[j]);
+  }
+}
+
+//let the threads use the sites [from,to)
+void setThreadRange(int nThreads,size_t from,size_t to){
+  size_t n = to-from;
+  for(int i=0;i<nThreads;i++){
+    emp[i].from = from+n*i/nThreads;
+    emp[i].to = from+n*(i+1)/nThreads;
+  }
+}
+
+//window EM (Rasmussen et al. 2022, winsfs). The sites are shuffled and split into nBlocks
+//blocks. For each block an EM step is done with the current sfs, and the current sfs is the
+//mean of the estimates from the last winSize blocks. After each epoch (all blocks) the log
+//likelihood per site of all sites is compared with the last epoch, stop when the change is
+//less than tole. Returns the log likelihood of all sites
+template <typename T>
+double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose){
+  size_t nSites = bootnSites?bootnSites:gls[0]->x;
+  if((size_t)nBlocks>nSites)
+    nBlocks = nSites;
+  if(winSize>nBlocks)
+    winSize = nBlocks;
+  emp = setThreadPars<T>(gls,sfs,nThreads,dim,nSites);
+  shuffleSites<T>(gls,nSites);
+  fprintf(stderr,"------------\n\t-> Window EM on %lu sites: %d blocks of about %lu sites, window of %d blocks\n",nSites,nBlocks,nSites/nBlocks,winSize);
+
+  //the estimates from the last winSize blocks, all start as the start sfs
+  normalize(sfs,dim);
+  std::vector<double> window((size_t)winSize*dim);
+  for(int w=0;w<winSize;w++)
+    memcpy(&window[(size_t)w*dim],sfs,sizeof(double)*dim);
+  int atWin = 0;
+  std::vector<double> post(dim);
+
+  setThreadRange(nThreads,0,nSites);
+  double oldLik = like_master<T>(nThreads)/nSites;
+  fprintf(stderr,"startlik(per site)=%f\n",oldLik);fflush(stderr);
+  if(verbose){
+    fprintf(stdout,"%d\t%f",-1,oldLik*nSites);
+    for(int i=0;i<dim;i++)
+      fprintf(stdout,"\t%f",sfs[i]);
+    fprintf(stdout,"\n");
+  }
+  //the sfs and likelihood of the last whole epoch, given when interrupted
+  std::vector<double> good(sfs,sfs+dim);
+  double goodLik = oldLik;
+  nEmIter = 0;
+
+  for(int ep=0;SIG_COND&&ep<maxEpochs;ep++){
+    for(int b=0;SIG_COND&&b<nBlocks;b++){
+      setThreadRange(nThreads,nSites*b/nBlocks,nSites*(b+1)/nBlocks);
+      emStep_master<T>(&post[0],nThreads);
+      normalize(&post[0],dim);
+      memcpy(&window[(size_t)atWin*dim],&post[0],sizeof(double)*dim);
+      atWin = (atWin+1)%winSize;
+      for(int i=0;i<dim;i++){
+        double sum = 0;
+        for(int w=0;w<winSize;w++)
+          sum += window[(size_t)w*dim+i];
+        sfs[i] = sum/winSize;
+      }
+    }
+    if(SIG_COND==0)
+      break;
+    setThreadRange(nThreads,0,nSites);
+    double lik = like_master<T>(nThreads)/nSites;
+    if(SIG_COND==0)
+      break;
+    memcpy(&good[0],sfs,sizeof(double)*dim);
+    goodLik = lik;
+    nEmIter = ep+1;
+    double diff = fabs(lik-oldLik);
+    fprintf(stderr,"[epoch %d] lik(per site)=%.10f diff=%e\n",ep+1,lik,diff);
+    if(verbose){
+      fprintf(stdout,"%d\t%f",ep,lik*nSites);
+      for(int i=0;i<dim;i++)
+        fprintf(stdout,"\t%f",sfs[i]);
+      fprintf(stdout,"\n");
+    }
+    oldLik = lik;
+    if(diff<tole)
+      break;
+  }
+  if(SIG_COND==0){
+    memcpy(sfs,&good[0],sizeof(double)*dim);
+    oldLik = goodLik;
+  }
+  destroy<T>(emp,nThreads);
+  //freeing the rows in shuffled order is slow (2 min for 2x10^8 rows), so put them back in the
+  //order of their addresses. The sites of the populations no longer match, but the rows are
+  //not used again before the next sites are read into them
+  if(!bootstrap)
+    for(size_t p=0;p<gls.size();p++)
+      std::sort(gls[p]->mat,gls[p]->mat+nSites);
+  return oldLik*nSites;
+}
+
 void make_folder (size_t*& mapping, int*& weight, int*& keep, int fold, int* chr, int npop);
 
 template <typename T>
@@ -640,7 +752,7 @@ int main_opt(args *arg){
       fprintf(stderr,"\t-> Reading SFS from file: \'%s\'\n",arg->sfsfname[0]);
       readSFS(arg->sfsfname[0],ndim,sfs);
     } else{
-      if(arg->seed==-1){
+      if(arg->seed==-1||arg->emAccl==2){//window EM starts flat, as winsfs
 	for(int i=0;i<ndim;i++)
 	  //	  sfs[i] = ((double)(ndim))/(i+1);
 	  sfs[i] = 1;
@@ -702,6 +814,8 @@ int main_opt(args *arg){
 
       if(arg->emAccl==0)
         lik = em<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->verbose);
+      else if(arg->emAccl==2)
+        lik = emWindow<float>(sfs,arg->tole,arg->maxEpochs,arg->nBlocks,arg->winSize,arg->nThreads,ndim,gls,arg->verbose);
       else
         lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
 
@@ -721,7 +835,7 @@ int main_opt(args *arg){
       fprintf(stdout,"\n");
       fflush(stdout);
       if(SIG_COND==0){
-        fprintf(stderr,"\t-> Interrupted: the sfs is from EM iteration %d (likelihood %f) and has not converged, it can be continued with -sfs\n",nEmIter,lik);
+        fprintf(stderr,"\t-> Interrupted: the sfs is from %s %d (likelihood %f) and has not converged, it can be continued with -sfs\n",arg->emAccl==2?"epoch":"EM iteration",nEmIter,lik);
         exit(1);
       }
       //on stderr, stdout is the sfs file
@@ -766,240 +880,4 @@ int main_opt(args *arg){
   return 0;
 }
 
-template <typename T>
-int main_opt2(args *arg){
-  fprintf(stderr,"in main_opt2 args.win: %d args.block: %lu arg->saf.size(): %lu\n\n",arg->win,arg->nSites,arg->saf.size());
-  if(arg->saf.size()==0 ||arg->win<=0){
-    fprintf(stderr,"\t-> winsfs needs at least one saf.idx file and -win larger than 0\n");
-    exit(1);
-  }
-  int chr[arg->saf.size()];
-  for (int i=0; i<arg->saf.size(); ++i)
-    chr[i] = arg->saf[i]->nChr;
-
-  make_folder(foldremapper, foldfactors, foldkeep, arg->fold==1, chr, arg->saf.size());
-
-  
-  std::vector<persaf *> &saf =arg->saf;
-  for(int i=0;i<saf.size();i++)
-    ASSERT(saf[i]->pos!=NULL&&saf[i]->saf!=NULL);
-  size_t nSites = arg->nSites;
-  if(nSites == 0){//if no -nSites is specified
-    nSites=calc_nsites(saf,arg);
-  }
-
-  // for v4 memory check doesn't apply... TODO: could guesstimate based on file size??
-  if(fsizes<T>(saf,nSites)>getTotalSystemMemory()){
-    fprintf(stderr,"\t-> Looks like you will allocate too much memory, consider starting the program with a lower -nSites argument\n"); 
-    fprintf(stderr,"\t-> nSites: %lu\n",nSites);
-  }
-  float bytes_req_megs=(float) fsizes<T>(saf,nSites)/1024/1024;
-  float mem_avail_megs =(float) getTotalSystemMemory()/1024/1024;//in percentile
-  //fprintf(stderr,"en:%zu to:%f\n",bytes_req_megs,mem_avail_megs);
-  fprintf(stderr,"\t-> The choice of -nSites will require atleast: %f megabyte memory, that is at least: %.2f%% of total memory\n",bytes_req_megs,bytes_req_megs*100/mem_avail_megs);
-  
-  std::vector<Matrix<T> *> gls;
-  for(int i=0;i<saf.size();i++)
-    gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
-
-  int ndim=(int) parspace(saf);
-  double *sfs=new double[ndim];
-
-  //prep tempsfs
-  double **tmpsfs = new double*[arg->win];
-  for(int i=0;i<arg->win;i++){
-    tmpsfs[i] = new double [ndim];
-    for(int j=0;j<ndim;j++)
-      tmpsfs[i][j] = 1;
-  }
-
-  
-  //nspope; saf input is sorted by chromosome, and read in that order
-  //so only need to track starting pos of each chrom in gls[0]
-  //if ever saf input is allowed to be unsorted, -resample_chr will break
-  std::vector<size_t> chrStart(1,0);
-
-  //temp used for checking pos are in sync
-  setGloc(saf,nSites);
-  size_t nOptimized = 0;
-  int firstrun = 1;
-  int atwin = 0;
-  while(1) {
-    int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,1,0);//read nsites from data
-    int b=0;  
-
-    //fprintf(stderr,"\t\tRET:%d gls->x:%lu\n",ret,gls[0]->x);
-    //-2 is the end of a chromosome (or of -r) and -3 the end of the data. Without -r a block
-    //of -nSites sites can end at the end of a chromosome, then the next chromosome follows
-    if(gls[0]->x==0&&(ret==-3||(ret==-2&&arg->chooseChr!=NULL)))
-      break;
-
-    if(ret==-2&&arg->bootstrap&&arg->resample_chr)//nspope; start pos for new chrom
-      chrStart.push_back(gls[0]->x);
-
-    {
-      if(gls[0]->x!=nSites&&arg->chooseChr==NULL&&ret!=-3){
-        //fprintf(stderr,"continue continue\n");
-        continue;
-      }
-    }
-
-    if(gls[0]->x==0)
-      continue;
-    
-    fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
-    nOptimized += gls[0]->x;
-
-    //nspope; calculate the first site and the number of sites for each chr. Chromosomes
-    //without sites are left out: the end of the last chromosome is also in chrStart when
-    //there are fewer sites than nSites (-sites, or sites that are not in all pops)
-    std::vector<size_t> chrFirst;
-    std::vector<size_t> chrSize;
-    for(size_t i=0;i<chrStart.size();i++){
-      size_t end = i+1<chrStart.size()?chrStart[i+1]:gls[0]->x;
-      if(end>chrStart[i]){
-        chrFirst.push_back(chrStart[i]);
-        chrSize.push_back(end-chrStart[i]);
-      }
-    }
-    std::vector<size_t> bootChr (chrFirst.size(), 0);
-  
-  neverusegoto:
-    if(arg->bootstrap)
-      fprintf(stderr,"Will do bootstrap replicate %d/%d\n",b+1,arg->bootstrap);
-    if(arg->sfsfname.size()!=0){
-      fprintf(stderr,"\t-> Reading SFS from file: \'%s\'\n",arg->sfsfname[0]);
-      readSFS(arg->sfsfname[0],ndim,sfs);
-    } else{
-      if(firstrun==1){
-	if(arg->seed==-1){
-	  for(int i=0;i<ndim;i++)
-	    //	  sfs[i] = ((double)(ndim))/(i+1);
-	    sfs[i] = 1;
-	}else{
-	  for(int i=0;i<ndim;i++){
-	    sfs[i] = 0.5+drand48();//random start values, but not close to 0
-	  }
-	}
-	//firstrun = 0;
-      }
-    }
-    if(foldremapper) {
-#if 0
-      fprintf(stdout,"SFSIN");
-      for(int i=0;i<ndim;i++)
-	fprintf(stdout,"%f\t",sfs[i]);
-      fprintf(stdout,"\n");
-#endif
-      
-      //this block is debug block for validating that the input sfs gets folded correctly
-      std::vector<double> newtmp(ndim);//on the heap, ndim can be large
-      for(int i=0;i<ndim;i++)
-	newtmp[i] = 0;
-      for(int i=0;i<ndim;i++){
-	newtmp[foldremapper[i]] += sfs[i];
-	//	fprintf(stderr,"%d %f\n",i,newtmp[i]);
-      }
-      for(int i=0;i<ndim;i++){
-	//	fprintf(stdout,"%f ",newtmp[i]);
-	sfs[i] = newtmp[i];
-      }
-    }
-    normalize(sfs,ndim);
-      
-      if(bootstrap==NULL &&arg->bootstrap)
-	bootstrap = new size_t[gls[0]->x];
-      
-      if(bootstrap){
-        if(arg->resample_chr){//nspope; resample chromosomes, delete/reallocate bootstrap[], fill in sites
-          size_t newNsites = 0;
-          for(size_t i=0; i<bootChr.size(); i++){
-            bootChr.at(i) = lrand48()%bootChr.size();
-            newNsites += chrSize.at(bootChr.at(i));
-          }
-  	  fprintf(stderr,"\t-> Resampled %lu chromosomes to get %lu total sites\n",bootChr.size(),newNsites);
-          delete [] bootstrap; bootstrap = NULL;//no leaks here
-          bootstrap = new size_t[newNsites];
-          bootnSites = newNsites;//doesn't equal gls[0]->x thus is defined globally and used by setThreadPars 
-          size_t k=0;
-          for(size_t i=0;i<bootChr.size();i++)
-            for(size_t j=0;j<chrSize.at(bootChr.at(i));j++)
-              bootstrap[k++] = chrFirst.at(bootChr.at(i))+j;
-          std::sort(bootstrap,bootstrap+newNsites);
-        }else{
-	  for(size_t i=0;i<gls[0]->x;i++)
-	    bootstrap[i] = lrand48() % gls[0]->x;
-	  std::sort(bootstrap,bootstrap+gls[0]->x);
-        }
-      }
-      double lik;
-
-      if(arg->emAccl==0)
-        lik = em<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->verbose);
-      else
-        lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
-
-      if(SIG_COND==0&&nEmIter==0){
-        fprintf(stderr,"\t-> Interrupted before the first EM iteration finished, no sfs is written\n");
-        exit(1);
-      }
-      fprintf(stderr,"likelihood: %f\n",lik);
-      fprintf(stderr,"------------\n");
-
-      // TODO: nsp check this. When bootstrapping contigs the number of sites can change.
-      fprintf(stdout, "atwin[%d] nsites:%lu ",atwin,gls[0]->x);
-      for(int x=0;x<ndim;x++){
-	double val;
-        if (bootnSites)
-	  val = foldkeep[x]*bootnSites*sfs[x];
-	else
-	  val = foldkeep[x]*gls[0]->x*sfs[x];
-	tmpsfs[atwin][x] = val;
-	fprintf(stdout, "%f ", val);
-      }
-      fprintf(stdout,"\n");
-      fflush(stdout);
-      if(SIG_COND==0){
-        fprintf(stderr,"\t-> Interrupted: the sfs is from EM iteration %d (likelihood %f) and has not converged, it can be continued with -sfs\n",nEmIter,lik);
-        exit(1);
-      }
-      atwin++;
-      atwin = atwin % arg->win;
-      if(++b<arg->bootstrap)
-        goto neverusegoto;
-
-      for(int i=0;i<gls.size();i++)
-        gls[i]->x =0;
-    
-      if(ret==-2&&arg->chooseChr!=NULL)
-        break;
-      if(arg->onlyOnce)
-        break;
-      if(ret==-3)
-        break;
-  }
-  if(nOptimized==0){
-    fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");
-    exit(1);
-  }
-  delGloc(saf,nSites);
-  destroy(gls,nSites);
-  destroy_args(arg);
-  delete [] sfs;
-  
-  fprintf(stderr,"\n\t-> NB output is no longer log probs of the frequency spectrum!\n");
-  fprintf(stderr,"\t-> Output is now simply the expected values! \n");
-  fprintf(stderr,"\t-> You can convert to the old format simply with log(norm(x))\n");
-  fprintf(stderr,"\n\t-> Please check that it has converged!\n\t-> You can add start new optimization by supplying -sfs FILE, where is >FILE from this run\n\t-> -maxIter INT -tole FLOAT\n");
-
-  if(foldremapper)
-    delete [] foldremapper;
-  if(foldfactors)
-    delete [] foldfactors;
-  if(foldkeep)
-    delete [] foldkeep;
-  return 0;
-}
-
 template int main_opt<float>(args *arg);
-template int main_opt2<float>(args *arg);

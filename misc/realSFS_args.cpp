@@ -20,11 +20,14 @@ args * getArgs(int argc,char **argv){
   p->chooseChr=NULL;
   p->start=p->stop=-1;
   p->maxIter=1e2;
-  p->tole=1e-10;
+  p->tole=-1;//set below, the default depends on -em
   p->nThreads=4;
   p->nSites =0;
   p->onlyOnce = 0;
   p->emAccl =1;
+  p->nBlocks =500;
+  p->winSize =-1;//blocks/5
+  p->maxEpochs =100;
   p->outname = NULL;
   p->start=p->stop=-1;
   p->win=p->step=-1;
@@ -37,8 +40,10 @@ args * getArgs(int argc,char **argv){
   p->remapping=0;
   p->ref=p->anc=NULL;
   p->banded=0;
-  if(argc==0)
+  if(argc==0){
+    p->tole=1e-10;
     return p;
+  }
 
   while(*argv){
     //    fprintf(stderr,"%s\n",*argv);
@@ -84,6 +89,25 @@ args * getArgs(int argc,char **argv){
       p->emAccl = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-emaccl"))
       p->emAccl = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-em")){
+      char *val = argval(argv);
+      if(!strcasecmp(val,"em"))
+        p->emAccl = 0;
+      else if(!strcasecmp(val,"accel"))
+        p->emAccl = 1;
+      else if(!strcasecmp(val,"window"))
+        p->emAccl = 2;
+      else{
+        fprintf(stderr,"\t-> -em must be em, accel or window, not \'%s\'\n",val);
+        exit(1);
+      }
+    }
+    else  if(!strcasecmp(*argv,"-nblocks"))
+      p->nBlocks = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-window"))
+      p->winSize = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-epochs"))
+      p->maxEpochs = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-seed"))
       p->seed = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-onlyonce"))
@@ -120,6 +144,23 @@ args * getArgs(int argc,char **argv){
   if(p->seed==-1&&p->bootstrap)
     fprintf(stderr,"\t-> -seed -1 uses the same seed every run, so every run gives the same bootstrap replicates. Use -seed 0 or a different seed for each run\n");
   srand48(p->seed);
+  //window EM compares the log likelihood per site between epochs, 2e-7 is the same as the
+  //default of winsfs (1e-4 for the sum over 500 blocks of the log likelihood per site)
+  if(p->tole<0)
+    p->tole = p->emAccl==2?2e-7:1e-10;
+  if(p->emAccl==2){
+    if(p->nBlocks<1||p->maxEpochs<1||(p->winSize!=-1&&p->winSize<1)){
+      fprintf(stderr,"\t-> -nblocks, -window and -epochs must be at least 1\n");
+      exit(1);
+    }
+    if(p->winSize==-1)
+      p->winSize = p->nBlocks/5>0?p->nBlocks/5:1;
+    if(p->winSize>p->nBlocks){
+      fprintf(stderr,"\t-> -window (%d) can't be larger than -nblocks (%d)\n",p->winSize,p->nBlocks);
+      exit(1);
+    }
+    fprintf(stderr,"\t-> Window EM: blocks:%d window:%d epochs:%d tole(per site):%e\n",p->nBlocks,p->winSize,p->maxEpochs,p->tole);
+  }
   for(int i=0;(p->saf.size()>1||p->fl!=NULL)&&(i<p->saf.size());i++)
     p->saf[i]->kind =2;
   fprintf(stderr,"\t-> args: tole:%f nthreads:%d maxiter:%d nsites(block):%lu start:%s chr:%s start:%d stop:%d fstout:%s oldout:%d seed:%ld bootstrap:%d resample_chr:%d whichFst:%d fold:%d ref:%s anc:%s\n",p->tole,p->nThreads,p->maxIter,p->nSites,p->sfsfname.size()!=0?p->sfsfname[0]:NULL,p->chooseChr,p->start,p->stop,p->outname,p->oldout,p->seed,p->bootstrap,p->resample_chr,p->whichFst,p->fold,p->ref,p->anc);

@@ -16,7 +16,10 @@ typedef struct {
   std::vector<persaf *> saf;
   //  char *fname;
   int onlyOnce;
-  int emAccl;
+  int emAccl;//0 regular EM, 1 accelerated EM, 2 window EM
+  int nBlocks;//window EM: the sites are split into this many blocks
+  int winSize;//window EM: the sfs is the mean of the estimates from the last winSize blocks
+  int maxEpochs;//window EM: maximum number of passes over the data
   char *outname;
   int win;
   int step;

@@ -1115,12 +1115,16 @@ int main(int argc,char **argv)
     fprintf(stderr, "\t-r chrom[:start-end]\t(use only sites in specified region)\n");
     fprintf(stderr, "\t-sites FILE\t\t(use only these sites: 'chr pos' per line, index the file first with 'angsd sites index FILE')\n");
     fprintf(stderr, "\t-P 4\t\t\t(number of threads for the EM and for reading the saf files; -cores is the same)\n");
-    fprintf(stderr, "\t-tole 1e-10\t\t(stop the EM when the log likelihood improves less than this)\n");
+    fprintf(stderr, "\t-tole 1e-10\t\t(stop the EM when the log likelihood improves less than this; -em window: 2e-7, per site)\n");
     fprintf(stderr, "\t-maxiter 100\t\t(maximum number of EM iterations)\n");
     fprintf(stderr, "\t-sfs FILE\t\t(start values for the EM: an SFS on one line, e.g. the output of an earlier run)\n");
     fprintf(stderr, "\t-bootstrap 0\t\t(number of bootstrap replicates)\n");
     fprintf(stderr, "\t-resample_chr 0\t\t(0 = bootstrap sites; 1 = bootstrap chromosomes/contigs)\n");
+    fprintf(stderr, "\t-em accel\t\t(em = regular EM; accel = accelerated EM; window = window EM as winsfs, see below)\n");
     fprintf(stderr, "\t-emaccl 1\t\t(0 = regular EM; 1 = accelerated EM; -m is the same)\n");
+    fprintf(stderr, "\t-nblocks 500\t\t(-em window: the sites are shuffled and split into this many blocks)\n");
+    fprintf(stderr, "\t-window 100\t\t(-em window: the SFS is the mean of the estimates from the last N blocks; default blocks/5)\n");
+    fprintf(stderr, "\t-epochs 100\t\t(-em window: maximum number of passes over all sites)\n");
     fprintf(stderr, "\t-fold 0\t\t\t(0 = unfolded SFS; 1 = folded SFS)\n");
     fprintf(stderr, "\t-nsites 0\t\t(0 = use all sites; N = estimate an SFS for each block of N sites, one per line)\n");
     fprintf(stderr, "\t-onlyonce 0\t\t(1 = with -nsites, only the first block)\n");
@@ -1137,7 +1141,7 @@ int main(int argc,char **argv)
     fprintf(stderr, "\tprint_header\t\t(print SAF index information)\n");
     fprintf(stderr, "\tsaf2theta\t\t(create inputs for theta calculation in bands)\n");
     fprintf(stderr, "\ttext2saf\t\t(convert text saffile to binary safv4 file)\n");
-    fprintf(stderr, "\twinsfs\t\t\t(experimental: an SFS for each block of -nsites sites)\n");
+    fprintf(stderr, "\twinsfs\t\t\t(the same as 'realSFS -em window')\n");
     fprintf(stderr, "Examples:\n");
     fprintf(stderr,"\t#one-dimensional SFS\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx\n\n");
@@ -1152,9 +1156,12 @@ int main(int argc,char **argv)
     fprintf(stderr,"\t#estimate the SFS for a specified region (e.g. around a gene)\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx -r chr2:135000000-140000000\n\n");
     fprintf(stderr,"\t#generate 100 bootstrap replicates of SFS by resampling contigs\n");
-    fprintf(stderr,"\t./realSFS deme.saf.idx -bootstrap 100 -resample_chr 1\n");
+    fprintf(stderr,"\t./realSFS deme.saf.idx -bootstrap 100 -resample_chr 1\n\n");
+    fprintf(stderr,"\t#two-dimensional SFS with window EM\n");
+    fprintf(stderr,"\t./realSFS deme1.saf.idx deme2.saf.idx -em window -P 8\n");
     fprintf(stderr, "Notes:\n");
-    fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). With -bootstrap N the output is N bootstrap replicates, one per line, and not the MLE (run without -bootstrap for the MLE).\n\n");
+    fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). With -bootstrap N the output is N bootstrap replicates, one per line, and not the MLE (run without -bootstrap for the MLE).\n");
+    fprintf(stderr, "\tWindow EM (-em window, Rasmussen et al. 2022, https://github.com/malthesr/winsfs): the sites are shuffled in memory (-seed) and split into -nblocks blocks. An EM step is done for each block, and the SFS is the mean of the estimates from the last -window blocks. It starts from a flat SFS (or -sfs) and stops when the log likelihood per site changes less than -tole between two passes over the data (epochs), or after -epochs passes.\n\n");
     return 0;
   }
   ++argv;
@@ -1188,23 +1195,24 @@ int main(int argc,char **argv)
   else if(!strcasecmp(*argv,"winsfs"))
   {
     if(argc==1){
-      fprintf(stderr,"Usage:\n\trealSFS winsfs [options] deme1.saf.idx [deme2.saf.idx ...] -nsites INT -win INT\n");
-      fprintf(stderr,"Options:\n");
-      fprintf(stderr,"\t-nsites INT\t(number of sites in each block)\n");
-      fprintf(stderr,"\t-win INT\t(number of blocks to keep)\n");
-      fprintf(stderr,"\tand the options of 'realSFS' for the EM (-P -tole -maxiter -sfs -emaccl -fold -seed -r -sites)\n");
-      fprintf(stderr,"Notes:\n");
-      fprintf(stderr,"\tExperimental. The SFS is estimated for each block of -nsites sites (with new start values, or -sfs) and written\n");
-      fprintf(stderr,"\ton a line 'atwin[i] nsites:N' followed by the SFS. The blocks are in the order of the saf files.\n");
-      fprintf(stderr,"\tThe winsfs program (https://github.com/malthesr/winsfs) is a different and more complete implementation.\n");
+      fprintf(stderr,"Usage:\n\trealSFS winsfs [options] deme1.saf.idx [deme2.saf.idx ...]\n");
+      fprintf(stderr,"\tThe same as 'realSFS [options] deme1.saf.idx [deme2.saf.idx ...] -em window', see 'realSFS' for the options\n");
+      fprintf(stderr,"\t(-nblocks -window -epochs -tole -P -sfs -fold -seed -r -sites -nsites -bootstrap)\n");
       return 0;
     }
-    args *arg = getArgs(--argc,++argv);
+    //the same as the main program with -em window first, so later options can change it
+    std::vector<char*> wargv;
+    wargv.push_back((char*)"-em");
+    wargv.push_back((char*)"window");
+    for(int i=1;i<argc;i++)
+      wargv.push_back(argv[i]);
+    wargv.push_back(NULL);
+    args *arg = getArgs(wargv.size()-1,&wargv[0]);
     if(arg->saf.size()==0){
       fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
       exit(1);
     }
-    main_opt2<float>(arg);
+    main_opt<float>(arg);
   }
   else if(!strcasecmp(*argv,"print_header"))
     print_header(--argc,++argv);
