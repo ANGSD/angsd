@@ -155,6 +155,10 @@ for m in "-m 0" "-m 1" "-em window -epochs 100000000"; do
 	if [[ "${n}" != "20000 " ]]; then
 		problem "ctrl+c with -m ${m} wrote sfs with '${n}' sites, not one with 20000"
 	fi
+	#window EM gives the log likelihood of the epoch, the sum over the blocks each with its own sfs (as winsfs)
+	if [[ "${m}" == -em* ]]; then
+		continue
+	fi
 	lik=$(grep "Interrupted: the sfs is from" ${RESDIR}/err.txt | sed 's/.*(likelihood \([-0-9.]*\)).*/\1/')
 	startlik=$(${REALSFS} ${RESDIR}/long.saf.idx -sfs ${RESDIR}/int.sfs -maxiter 0 -P 1 2>&1 > /dev/null | grep "^startlik=" | cut -d= -f2)
 	if [[ -z "${lik}" || "${lik}" != "${startlik}" ]]; then
