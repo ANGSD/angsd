@@ -694,12 +694,6 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     oldLik = goodLik;
   }
   destroy<T>(emp,nThreads);
-  //freeing the rows in shuffled order is slow (2 min for 2x10^8 rows), so put them back in the
-  //order of their addresses. The sites of the populations no longer match, but the rows are
-  //not used again before the next sites are read into them
-  if(!bootstrap)
-    for(size_t p=0;p<gls.size();p++)
-      std::sort(gls[p]->mat,gls[p]->mat+nSites);
   return oldLik*nSites;
 }
 
@@ -788,8 +782,10 @@ int main_opt(args *arg){
   fprintf(stderr,"\t-> The choice of -nSites will require atleast: %f megabyte memory, that is at least: %.2f%% of total memory\n",bytes_req_megs,bytes_req_megs*100/mem_avail_megs);
   
   std::vector<Matrix<T> *> gls;
-  for(int i=0;i<saf.size();i++)
+  for(int i=0;i<saf.size();i++){
     gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
+    gls.back()->arena = new RowArena<T>(16<<20);//the rows in chunks of 16M values (64 MB)
+  }
 
   int ndim=(int) parspace(saf);
   double *sfs=new double[ndim];
