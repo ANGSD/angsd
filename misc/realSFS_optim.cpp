@@ -1,6 +1,7 @@
 #include <pthread.h>
 #include <algorithm>
 #include <numeric>
+#include <ctime>
 #include "realSFS_args.h"
 #include "realSFS_optim.h"
 extern int howOften;
@@ -35,6 +36,12 @@ emPars<float> *emp = NULL;
 double ttol = 1e-16; 
 int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
 const char *emIterName = "EM iteration";//what nEmIter counts, for the message when interrupted
+//wall clock in seconds, for the times written to stderr
+static double wallTime(){
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC,&t);
+  return t.tv_sec+1e-9*t.tv_nsec;
+}
 int emStepLik = 0;//1: emStep also sums the log likelihood of the sites into emPars.lik (window EM)
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
@@ -584,7 +591,9 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
   if(winSize>nBlocks)
     winSize = nBlocks;
   emp = setThreadPars<T>(gls,sfs,nThreads,dim,nSites);
+  double t0 = wallTime();
   shuffleSites<T>(gls,nSites);
+  fprintf(stderr,"\t-> Shuffled the sites in %.1f s\n",wallTime()-t0);
   fprintf(stderr,"------------\n\t-> Window EM on %lu sites: %d blocks of about %lu sites, window of %d blocks\n",nSites,nBlocks,nSites/nBlocks,winSize);
 
   //the estimates from the last winSize blocks, all start as the start sfs
@@ -605,6 +614,7 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
   emStepLik = 1;
 
   for(int ep=0;SIG_COND&&ep<maxEpochs;ep++){
+    double tEpoch = wallTime();
     double epochLik = 0;
     for(int b=0;SIG_COND&&b<nBlocks;b++){
       setThreadRange(nThreads,nSites*b/nBlocks,nSites*(b+1)/nBlocks);
@@ -628,7 +638,7 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     goodLik = lik;
     nEmIter = ep+1;
     double diff = fabs(lik-oldLik);
-    fprintf(stderr,"[epoch %d] lik(per site)=%.10f diff=%e\n",ep+1,lik,diff);
+    fprintf(stderr,"[epoch %d] lik(per site)=%.10f diff=%e time=%.1fs\n",ep+1,lik,diff,wallTime()-tEpoch);
     if(verbose){
       fprintf(stdout,"%d\t%f",ep,lik*nSites);
       for(int i=0;i<dim;i++)
@@ -748,6 +758,7 @@ int main_opt(args *arg){
   //temp used for checking pos are in sync
   setGloc(saf,nSites);
   size_t nOptimized = 0;
+  double tRead = wallTime();
   while(1) {
     //the log likelihoods, expSites below takes exp of them with all the threads
     int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,0,0);//read nsites from data
@@ -772,8 +783,9 @@ int main_opt(args *arg){
     if(gls[0]->x==0)
       continue;
     
+    double tExp = wallTime();
     expSites<T>(gls,gls[0]->x,arg->nThreads);
-    fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
+    fprintf(stderr,"\t-> Will run optimization on nSites: %lu (reading took %.1f s, exp %.1f s)\n",gls[0]->x,tExp-tRead,wallTime()-tExp);
     nOptimized += gls[0]->x;
 
     //nspope; calculate the first site and the number of sites for each chr. Chromosomes
@@ -857,6 +869,7 @@ int main_opt(args *arg){
       }
       double lik;
 
+      double tEM = wallTime();
       if(arg->emAccl==0)
         lik = em<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->verbose);
       else if(arg->emAccl==2)
@@ -868,7 +881,7 @@ int main_opt(args *arg){
         fprintf(stderr,"\t-> Interrupted before the first EM iteration finished, no sfs is written\n");
         exit(1);
       }
-      fprintf(stderr,"likelihood: %f\n",lik);
+      fprintf(stderr,"likelihood: %f (the EM took %.1f s)\n",lik,wallTime()-tEM);
       fprintf(stderr,"------------\n");
 
       // TODO: nsp check this. When bootstrapping contigs the number of sites can change.
@@ -892,6 +905,7 @@ int main_opt(args *arg){
 
       for(int i=0;i<gls.size();i++)
         gls[i]->x =0;
+      tRead = wallTime();//the reading of the next block of sites starts here
 
       if(ret==-2&&arg->chooseChr!=NULL)
         break;
