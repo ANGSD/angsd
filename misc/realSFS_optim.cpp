@@ -624,6 +624,7 @@ void setThreadRange(int nThreads,size_t from,size_t to){
 //changes less than tole between two epochs. Returns the log likelihood of all sites
 template <typename T>
 double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose){
+  int nBlocksArg = nBlocks;
   size_t nSites = bootnSites?bootnSites:gls[0]->x;
   if((size_t)nBlocks>nSites)
     nBlocks = nSites;
@@ -631,8 +632,27 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     winSize = nBlocks;
   emp = setThreadPars<T>(gls,sfs,nThreads,dim,nSites);
   double t0 = wallTime();
-  shuffleSites<T>(gls,nSites);
-  fprintf(stderr,"\t-> Shuffled the sites in %.1f s\n",wallTime()-t0);
+  //the sites of every block: a range of mat
+  std::vector<size_t> blockFrom,blockTo;
+  RowArena<T> *ar = gls[0]->arena;
+  if(!bootstrap&&ar&&ar->nLanes()==nBlocksArg){
+    //the rows were put in nBlocks lanes (blocks) while they were read, with the pointers of a
+    //block in a range of mat and the rows next to each other in memory. Empty blocks (fewer
+    //sites than blocks) are left out
+    ar->ranges(nSites,blockFrom,blockTo);
+    fprintf(stderr,"\t-> The sites were put in %lu blocks at random while they were read (-seed)\n",blockFrom.size());
+  }else{
+    //bootstrap: the shuffled sites in nBlocks blocks of the same size
+    shuffleSites<T>(gls,nSites);
+    for(int b=0;b<nBlocks;b++){
+      blockFrom.push_back(nSites*b/nBlocks);
+      blockTo.push_back(nSites*(b+1)/nBlocks);
+    }
+    fprintf(stderr,"\t-> Shuffled the sites in %.1f s\n",wallTime()-t0);
+  }
+  nBlocks = blockFrom.size();
+  if(winSize>nBlocks)
+    winSize = nBlocks;
   fprintf(stderr,"------------\n\t-> Window EM on %lu sites: %d blocks of about %lu sites, window of %d blocks\n",nSites,nBlocks,nSites/nBlocks,winSize);
 
   //the estimates from the last winSize blocks, all start as the start sfs
@@ -656,7 +676,7 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     double tEpoch = wallTime();
     double epochLik = 0;
     for(int b=0;SIG_COND&&b<nBlocks;b++){
-      setThreadRange(nThreads,nSites*b/nBlocks,nSites*(b+1)/nBlocks);
+      setThreadRange(nThreads,blockFrom[b],blockTo[b]);
       emStep_master<T>(&post[0],nThreads);
       for(int i=0;i<nThreads;i++)
         epochLik += emp[i].lik;
@@ -697,13 +717,15 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
   return oldLik*nSites;
 }
 
-//the saf files hold log likelihoods: readdata reads them as they are (one thread) and this
-//takes exp of the sites [0,nSites) with nThreads threads, the same as readGL with scale2norm
+//the saf files hold log likelihoods: readdata reads them as they are (one thread) and expSites
+//takes exp of them with nThreads threads, the same as readGL with scale2norm
 template <typename T>
 struct expPars{
   std::vector<Matrix<T> *> *gls;
-  size_t from;
-  size_t to;
+  std::vector<size_t> *from;//the pieces of mat with rows
+  std::vector<size_t> *to;
+  int t;//this thread does the pieces t, t+nThreads, ...
+  int nThreads;
 };
 
 template <typename T>
@@ -711,22 +733,38 @@ void *expSites_slave(void *p){
   expPars<T> *ep = (expPars<T> *) p;
   std::vector<Matrix<T> *> &gls = *ep->gls;
   for(size_t i=0;i<gls.size();i++)
-    for(size_t s=ep->from;s<ep->to;s++){
-      T *row = gls[i]->mat[s];
-      for(size_t j=0;j<row[1];j++)
-        row[2+j] = exp(row[2+j]);
-    }
+    for(size_t k=ep->t;k<ep->from->size();k+=ep->nThreads)
+      for(size_t s=(*ep->from)[k];s<(*ep->to)[k];s++){
+        T *row = gls[i]->mat[s];
+        for(size_t j=0;j<row[1];j++)
+          row[2+j] = exp(row[2+j]);
+      }
   pthread_exit(NULL);
 }
 
+//the rows of the first nSites sites are in the ranges of mat given by the arena (one range, or
+//one for each block of window EM). One range is split into nThreads pieces
 template <typename T>
 void expSites(std::vector<Matrix<T> *> &gls,size_t nSites,int nThreads){
+  std::vector<size_t> from,to;
+  gls[0]->arena->ranges(nSites,from,to);
+  if(from.size()==1){
+    size_t f = from[0], n = to[0]-from[0];
+    from.clear();
+    to.clear();
+    for(int t=0;t<nThreads;t++){
+      from.push_back(f+n*t/nThreads);
+      to.push_back(f+n*(t+1)/nThreads);
+    }
+  }
   pthread_t th[nThreads];
   expPars<T> ep[nThreads];
   for(int t=0;t<nThreads;t++){
     ep[t].gls = &gls;
-    ep[t].from = nSites*t/nThreads;
-    ep[t].to = nSites*(t+1)/nThreads;
+    ep[t].from = &from;
+    ep[t].to = &to;
+    ep[t].t = t;
+    ep[t].nThreads = nThreads;
     if(pthread_create(&th[t],NULL,expSites_slave<T>,(void*) &ep[t])){
       fprintf(stderr,"Error creating thread\n");
       exit(1);
@@ -784,7 +822,17 @@ int main_opt(args *arg){
   std::vector<Matrix<T> *> gls;
   for(int i=0;i<saf.size();i++){
     gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
-    gls.back()->arena = new RowArena<T>(16<<20);//the rows in chunks of 16M values (64 MB)
+    //the rows in chunks of 16M values (64 MB). For window EM a lane of chunks of 1M values
+    //for each block, so the sites of a block are next to each other in memory
+    if(arg->emAccl==2&&arg->bootstrap==0&&arg->nBlocks>1){
+      gls.back()->arena = new RowArena<T>(1<<20,arg->nBlocks,(unsigned long)arg->seed);
+      //the pointers of a block are a range of mat, with room for nSites sites
+      delete [] gls.back()->mat;
+      size_t n = gls.back()->arena->setCap(nSites);
+      gls.back()->mat = new T*[n];
+      memset(gls.back()->mat,0,sizeof(T*)*n);
+    }else
+      gls.back()->arena = new RowArena<T>(16<<20);
   }
 
   int ndim=(int) parspace(saf);
