@@ -42,6 +42,7 @@ static double wallTime(){
   clock_gettime(CLOCK_MONOTONIC,&t);
   return t.tv_sec+1e-9*t.tv_nsec;
 }
+int fast1d = 0;//1: one population and no folding, emStep and lik use the simple loops below
 int emStepLik = 0;//1: emStep also sums the log likelihood of the sites into emPars.lik (window EM)
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
@@ -52,6 +53,20 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
 {
   ASSERT(from >= 0 && to >=0);
   double r = 0;
+  if(fast1d){
+    //the same sums in the same order as below, without the index and fold arithmetic
+    for (size_t s = from; SIG_COND && s < to; ++s){
+      T *row = gls[0]->mat[!bootstrap ? s : bootstrap[s]];
+      int stt = row[0];
+      int len = row[1];
+      const double *pre = sfs+stt;
+      double tmp = 0;
+      for(int i=0;i<len;i++)
+        tmp += pre[i]*row[2+i];
+      r += log(tmp);
+    }
+    return r;
+  }
   size_t ss, lind;
 
   int chr[gls.size()];
@@ -106,6 +121,30 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
 {
   for(int x=0; x<dim; x++)
     post[x] = 0.0;
+  if(fast1d){
+    //one population and no folding: the values of a site are one band [stt,stt+len) of the sfs.
+    //The same products and sums in the same order as the general code below, so the same result
+    for(size_t s=start; SIG_COND && s<stop; s++){
+      T *row = gls[0]->mat[!bootstrap ? s : bootstrap[s]];
+      int stt = row[0];
+      int len = row[1];
+      const double *p = pre+stt;
+      double sum = 0;
+      for(int i=0;i<len;i++){
+        double v = p[i]*row[2+i];
+        inner[i] = v;
+        sum += v;
+      }
+      if(loglik)
+        *loglik += log(sum);
+      double *q = post+stt;
+      for(int i=0;i<len;i++){
+        q[i] += inner[i]/sum;
+        inner[i] = 0;
+      }
+    }
+    return;
+  }
   size_t ss, lind;
    
   int chr[gls.size()];
@@ -713,6 +752,11 @@ int main_opt(args *arg){
     chr[i] = arg->saf[i]->nChr;
 
   make_folder(foldremapper, foldfactors, foldkeep, arg->fold==1, chr, arg->saf.size());
+  //the simple loops in emStep and lik for one population when nothing is folded
+  fast1d = arg->saf.size()==1;
+  for(int i=0;fast1d&&i<=chr[0];i++)
+    if(foldremapper[i]!=(size_t)i||foldfactors[i]!=1)
+      fast1d = 0;
 
   std::vector<persaf *> &saf =arg->saf;
   for(int i=0;i<saf.size();i++)
