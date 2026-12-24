@@ -654,6 +654,45 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
   return oldLik*nSites;
 }
 
+//the saf files hold log likelihoods: readdata reads them as they are (one thread) and this
+//takes exp of the sites [0,nSites) with nThreads threads, the same as readGL with scale2norm
+template <typename T>
+struct expPars{
+  std::vector<Matrix<T> *> *gls;
+  size_t from;
+  size_t to;
+};
+
+template <typename T>
+void *expSites_slave(void *p){
+  expPars<T> *ep = (expPars<T> *) p;
+  std::vector<Matrix<T> *> &gls = *ep->gls;
+  for(size_t i=0;i<gls.size();i++)
+    for(size_t s=ep->from;s<ep->to;s++){
+      T *row = gls[i]->mat[s];
+      for(size_t j=0;j<row[1];j++)
+        row[2+j] = exp(row[2+j]);
+    }
+  pthread_exit(NULL);
+}
+
+template <typename T>
+void expSites(std::vector<Matrix<T> *> &gls,size_t nSites,int nThreads){
+  pthread_t th[nThreads];
+  expPars<T> ep[nThreads];
+  for(int t=0;t<nThreads;t++){
+    ep[t].gls = &gls;
+    ep[t].from = nSites*t/nThreads;
+    ep[t].to = nSites*(t+1)/nThreads;
+    if(pthread_create(&th[t],NULL,expSites_slave<T>,(void*) &ep[t])){
+      fprintf(stderr,"Error creating thread\n");
+      exit(1);
+    }
+  }
+  for(int t=0;t<nThreads;t++)
+    pthread_join(th[t],NULL);
+}
+
 void make_folder (size_t*& mapping, int*& weight, int*& keep, int fold, int* chr, int npop);
 
 template <typename T>
@@ -710,7 +749,8 @@ int main_opt(args *arg){
   setGloc(saf,nSites);
   size_t nOptimized = 0;
   while(1) {
-    int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,1,0);//read nsites from data
+    //the log likelihoods, expSites below takes exp of them with all the threads
+    int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,0,0);//read nsites from data
     int b=0;  
 
     //fprintf(stderr,"\t\tRET:%d gls->x:%lu\n",ret,gls[0]->x);
@@ -732,6 +772,7 @@ int main_opt(args *arg){
     if(gls[0]->x==0)
       continue;
     
+    expSites<T>(gls,gls[0]->x,arg->nThreads);
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
     nOptimized += gls[0]->x;
 
