@@ -621,6 +621,141 @@ void setThreadRange(int nThreads,size_t from,size_t to){
   }
 }
 
+//Window EM does an em step for each of many small blocks, and starting the threads for every
+//step took much of the time. emPool starts nThreads-1 threads once, the calling thread works too.
+//A step is split into at most maxChunks chunks that the threads take one at a time, so a thread
+//that is slowed down (by another process, or the kernel moving its memory to the other numa node)
+//does not hold up the others. Every chunk has its own posterior and log likelihood, summed in the
+//order of the chunks, so the result does not depend on which thread did a chunk nor on nThreads.
+//Between steps the threads spin a little (the next step comes after a few microseconds) and then
+//sleep, so they don't take the cpu from others when they wait longer
+static inline void cpuRelax(){
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+}
+
+template <typename T>
+struct emPool{
+  enum{maxChunks = 100};
+  int nThreads;
+  int dim;
+  size_t stride;//doubles for each chunk: the posterior and the log likelihood, whole cache lines
+  std::vector<double> chunkBuf;
+  size_t from,to;//the sites of the step
+  int nChunks;
+  //read and written with __atomic
+  unsigned gen;//the number of the step
+  int next;//the next chunk
+  int done;//threads done with the step
+  int stop;
+  pthread_mutex_t mtx;
+  pthread_cond_t cond;
+  int nSleep;//threads sleeping on cond, under mtx
+  struct Arg{ emPool *pool; int i; };
+  std::vector<Arg> args;
+  std::vector<pthread_t> th;
+
+  //thread i takes chunks until there are none left
+  void work(int i){
+    emPars<T> &pars = emp[i];
+    size_t n = to-from;
+    int c;
+    while((c=__atomic_fetch_add(&next,1,__ATOMIC_RELAXED))<nChunks){
+      double *buf = &chunkBuf[c*stride];
+      buf[dim] = 0;
+      emStep<T>(pars.sfs, pars.gls, buf, from+n*c/nChunks, from+n*(c+1)/nChunks, dim, pars.inner, &buf[dim]);
+    }
+  }
+
+  static void *worker(void *p){
+    Arg *a = (Arg*) p;
+    emPool *pool = a->pool;
+    unsigned my = 0;//the last step done
+    while(1){
+      unsigned g;
+      int spins = 0;
+      while((g=__atomic_load_n(&pool->gen,__ATOMIC_ACQUIRE))==my){
+        if(++spins<(1<<14)){
+          cpuRelax();
+          continue;
+        }
+        pthread_mutex_lock(&pool->mtx);
+        pool->nSleep++;
+        while(__atomic_load_n(&pool->gen,__ATOMIC_ACQUIRE)==my)
+          pthread_cond_wait(&pool->cond,&pool->mtx);
+        pool->nSleep--;
+        pthread_mutex_unlock(&pool->mtx);
+      }
+      my = g;
+      if(__atomic_load_n(&pool->stop,__ATOMIC_ACQUIRE))
+        return NULL;
+      pool->work(a->i);
+      __atomic_add_fetch(&pool->done,1,__ATOMIC_RELEASE);
+    }
+  }
+
+  //start the next step
+  void go(){
+    __atomic_store_n(&done,0,__ATOMIC_RELAXED);
+    pthread_mutex_lock(&mtx);
+    __atomic_add_fetch(&gen,1,__ATOMIC_RELEASE);
+    if(nSleep>0)
+      pthread_cond_broadcast(&cond);
+    pthread_mutex_unlock(&mtx);
+  }
+
+  emPool(int n,int d):nThreads(n),dim(d),from(0),to(0),nChunks(0),gen(0),next(0),done(0),stop(0),nSleep(0),args(n),th(n){
+    stride = (dim+1+7)/8*8;
+    chunkBuf.resize(stride*maxChunks);
+    pthread_mutex_init(&mtx,NULL);
+    pthread_cond_init(&cond,NULL);
+    for(int i=1;i<nThreads;i++){
+      args[i].pool = this;
+      args[i].i = i;
+      if(pthread_create(&th[i],NULL,worker,(void*)&args[i])){
+        fprintf(stderr,"Error creating thread\n");
+        exit(1);
+      }
+    }
+  }
+  ~emPool(){
+    __atomic_store_n(&stop,1,__ATOMIC_RELEASE);
+    go();
+    for(int i=1;i<nThreads;i++)
+      pthread_join(th[i],NULL);
+    pthread_mutex_destroy(&mtx);
+    pthread_cond_destroy(&cond);
+  }
+
+  //an em step on the sites [f,t) with the sfs of emp: the posterior in post, scaled as
+  //emStep_master does it, returns the log likelihood
+  double step(double *post,size_t f,size_t t){
+    from = f;
+    to = t;
+    nChunks = t-f<(size_t)maxChunks ? (int)(t-f) : maxChunks;
+    __atomic_store_n(&next,0,__ATOMIC_RELAXED);
+    go();
+    work(0);
+    while(__atomic_load_n(&done,__ATOMIC_ACQUIRE)<nThreads-1)
+      cpuRelax();
+    double lik = 0;
+    memset(post,0,sizeof(double)*dim);
+    for(int c=0;c<nChunks;c++){
+      double *buf = &chunkBuf[c*stride];
+      for(int x=0;x<dim;x++)
+        post[x] += buf[x];
+      lik += buf[dim];
+    }
+    double nSites = bootnSites ? bootnSites : emp[0].gls[0]->x;
+    for(int x=0;x<dim;x++)
+      post[x] /= nSites;
+    return lik;
+  }
+};
+
 //window EM (Rasmussen et al. 2022, winsfs). The sites are shuffled and split into nBlocks
 //blocks. For each block an EM step is done with the current sfs, and the current sfs is the
 //mean of the estimates from the last winSize blocks. The log likelihood of an epoch (all
@@ -676,15 +811,13 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
   nEmIter = 0;
   emIterName = "epoch";
   emStepLik = 1;
+  emPool<T> *pool = new emPool<T>(nThreads,dim);
 
   for(int ep=0;SIG_COND&&ep<maxEpochs;ep++){
     double tEpoch = wallTime();
     double epochLik = 0;
     for(int b=0;SIG_COND&&b<nBlocks;b++){
-      setThreadRange(nThreads,blockFrom[b],blockTo[b]);
-      emStep_master<T>(&post[0],nThreads);
-      for(int i=0;i<nThreads;i++)
-        epochLik += emp[i].lik;
+      epochLik += pool->step(&post[0],blockFrom[b],blockTo[b]);
       normalize(&post[0],dim);
       memcpy(&window[(size_t)atWin*dim],&post[0],sizeof(double)*dim);
       atWin = (atWin+1)%winSize;
@@ -713,6 +846,7 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winSize,in
     if(diff<tole)
       break;
   }
+  delete pool;
   emStepLik = 0;
   if(SIG_COND==0){
     memcpy(sfs,&good[0],sizeof(double)*dim);
