@@ -34,6 +34,7 @@ emPars<float> *emp = NULL;
 
 double ttol = 1e-16; 
 int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
+int fast1d = 0;//1: one population and no folding, lik and emStep use the simple loops below
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
 
@@ -43,6 +44,20 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
 {
   ASSERT(from >= 0 && to >=0);
   double r = 0;
+  if(fast1d){
+    //one population and no folding: the values of a site are one band [stt,stt+len) of the sfs.
+    //The same products and sums in the same order as below, so the same result
+    for (size_t s = from; SIG_COND && s < to; ++s){
+      T *row = gls[0]->mat[!bootstrap ? s : bootstrap[s]];
+      int stt = row[0];
+      int len = row[1];
+      double tmp = 0;
+      for(int i=0;i<len;i++)
+        tmp += sfs[stt+i]*row[2+i];
+      r += log(tmp);
+    }
+    return r;
+  }
   size_t ss, lind;
 
   int chr[gls.size()];
@@ -97,6 +112,21 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
 {
   for(int x=0; x<dim; x++)
     post[x] = 0.0;
+  if(fast1d){
+    //one population and no folding: the values of a site are one band [stt,stt+len) of the sfs.
+    //The same products and sums in the same order as below, so the same result
+    for(size_t s=start; SIG_COND && s<stop; s++){
+      T *row = gls[0]->mat[!bootstrap ? s : bootstrap[s]];
+      int stt = row[0];
+      int len = row[1];
+      double sum = 0;
+      for(int i=0;i<len;i++)
+        sum += pre[stt+i]*row[2+i];
+      for(int i=0;i<len;i++)
+        post[stt+i] += pre[stt+i]*row[2+i]/sum;
+    }
+    return;
+  }
   size_t ss, lind;
    
   int chr[gls.size()];
@@ -591,6 +621,11 @@ int main_opt(args *arg){
     chr[i] = arg->saf[i]->nChr;
 
   make_folder(foldremapper, foldfactors, foldkeep, arg->fold==1, chr, arg->saf.size());
+  //the simple loops in lik and emStep for one population when nothing is folded
+  fast1d = arg->saf.size()==1;
+  for(int i=0;fast1d&&i<=chr[0];i++)
+    if(foldremapper[i]!=i||foldfactors[i]!=1)
+      fast1d = 0;
 
   std::vector<persaf *> &saf =arg->saf;
   for(int i=0;i<saf.size();i++)
