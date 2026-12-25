@@ -35,6 +35,7 @@ emPars<float> *emp = NULL;
 double ttol = 1e-16; 
 int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
 int fast1d = 0;//1: one population and no folding, lik and emStep use the simple loops below
+int fast2d = 0;//1: two populations and no folding, lik and emStep use the simple loops below
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
 
@@ -54,6 +55,27 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
       double tmp = 0;
       for(int i=0;i<len;i++)
         tmp += sfs[stt+i]*row[2+i];
+      r += log(tmp);
+    }
+    return r;
+  }
+  if(fast2d){
+    //two populations and no folding: the values of a site are the rectangle
+    //[stt0,stt0+len0) x [stt1,stt1+len1) of the sfs, a row of it is a run of the sfs.
+    //The same products and sums in the same order as below, so the same result
+    size_t stride0 = gls[1]->y;
+    for (size_t s = from; SIG_COND && s < to; ++s){
+      size_t ss = !bootstrap ? s : bootstrap[s];
+      T *row0 = gls[0]->mat[ss];
+      T *row1 = gls[1]->mat[ss];
+      int stt0 = row0[0], len0 = row0[1];
+      int stt1 = row1[0], len1 = row1[1];
+      double tmp = 0;
+      for(int i=0;i<len0;i++){
+        double *p = sfs+(stt0+i)*stride0+stt1;
+        for(int j=0;j<len1;j++)
+          tmp += p[j]*row0[2+i]*row1[2+j];
+      }
       r += log(tmp);
     }
     return r;
@@ -124,6 +146,33 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
         sum += pre[stt+i]*row[2+i];
       for(int i=0;i<len;i++)
         post[stt+i] += pre[stt+i]*row[2+i]/sum;
+    }
+    return;
+  }
+  if(fast2d){
+    //two populations and no folding: the values of a site are the rectangle
+    //[stt0,stt0+len0) x [stt1,stt1+len1) of the sfs, a row of it is a run of the sfs.
+    //The same products and sums in the same order as below (the values are summed in
+    //increasing index order, row by row), so the same result
+    size_t stride0 = gls[1]->y;
+    for(size_t s=start; SIG_COND && s<stop; s++){
+      size_t ss = !bootstrap ? s : bootstrap[s];
+      T *row0 = gls[0]->mat[ss];
+      T *row1 = gls[1]->mat[ss];
+      int stt0 = row0[0], len0 = row0[1];
+      int stt1 = row1[0], len1 = row1[1];
+      double sum = 0;
+      for(int i=0;i<len0;i++){
+        double *p = pre+(stt0+i)*stride0+stt1;
+        for(int j=0;j<len1;j++)
+          sum += p[j]*row0[2+i]*row1[2+j];
+      }
+      for(int i=0;i<len0;i++){
+        double *p = pre+(stt0+i)*stride0+stt1;
+        double *q = post+(stt0+i)*stride0+stt1;
+        for(int j=0;j<len1;j++)
+          q[j] += p[j]*row0[2+i]*row1[2+j]/sum;
+      }
     }
     return;
   }
@@ -621,11 +670,15 @@ int main_opt(args *arg){
     chr[i] = arg->saf[i]->nChr;
 
   make_folder(foldremapper, foldfactors, foldkeep, arg->fold==1, chr, arg->saf.size());
-  //the simple loops in lik and emStep for one population when nothing is folded
+  //the simple loops in lik and emStep for one or two populations when nothing is folded
   fast1d = arg->saf.size()==1;
-  for(int i=0;fast1d&&i<=chr[0];i++)
+  fast2d = arg->saf.size()==2;
+  size_t nCells = 1;
+  for(int i=0;i<arg->saf.size();i++)
+    nCells *= chr[i]+1;
+  for(size_t i=0;(fast1d||fast2d)&&i<nCells;i++)
     if(foldremapper[i]!=i||foldfactors[i]!=1)
-      fast1d = 0;
+      fast1d = fast2d = 0;
 
   std::vector<persaf *> &saf =arg->saf;
   for(int i=0;i<saf.size();i++)
