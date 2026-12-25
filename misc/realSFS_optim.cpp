@@ -43,6 +43,7 @@ static double wallTime(){
   return t.tv_sec+1e-9*t.tv_nsec;
 }
 int fast1d = 0;//1: one population and no folding, emStep and lik use the simple loops below
+int fast2d = 0;//1: two populations and no folding, emStep and lik use the simple loops below
 int emStepLik = 0;//1: emStep also sums the log likelihood of the sites into emPars.lik (window EM)
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
@@ -63,6 +64,28 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
       double tmp = 0;
       for(int i=0;i<len;i++)
         tmp += pre[i]*row[2+i];
+      r += log(tmp);
+    }
+    return r;
+  }
+  if(fast2d){
+    //the values of a site are the rectangle [stt0,stt0+len0) x [stt1,stt1+len1) of the sfs, a
+    //row of it is a run of the sfs. The same products and sums in the same order as below
+    size_t stride0 = gls[1]->y;
+    for (size_t s = from; SIG_COND && s < to; ++s){
+      size_t ss = !bootstrap ? s : bootstrap[s];
+      const T *r0 = gls[0]->mat[ss];
+      const T *r1 = gls[1]->mat[ss];
+      int stt0 = r0[0], len0 = r0[1];
+      int stt1 = r1[0], len1 = r1[1];
+      const T *g0 = r0+2, *g1 = r1+2;
+      double tmp = 0;
+      for(int i=0;i<len0;i++){
+        const double *pre = sfs+(stt0+i)*stride0+stt1;
+        double a = g0[i];
+        for(int j=0;j<len1;j++)
+          tmp += pre[j]*a*g1[j];
+      }
       r += log(tmp);
     }
     return r;
@@ -144,6 +167,43 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double *q = post+stt;
       for(int i=0;i<len;i++)
         q[i] += inner[i]/sum;
+    }
+    if(loglik)
+      *loglik += ll;
+    return;
+  }
+  if(fast2d){
+    //two populations and no folding: the values of a site are the rectangle
+    //[stt0,stt0+len0) x [stt1,stt1+len1) of the sfs, and a row of it is a run of the sfs. The
+    //same products and sums in the same order as the general code below (it sums the values in
+    //increasing index order, row by row), so the same result. inner holds the rectangle
+    size_t stride0 = gls[1]->y;
+    double ll = 0;
+    for(size_t s=start; SIG_COND && s<stop; s++){
+      size_t ss = !bootstrap ? s : bootstrap[s];
+      const T *r0 = gls[0]->mat[ss];
+      const T *r1 = gls[1]->mat[ss];
+      int stt0 = r0[0], len0 = r0[1];
+      int stt1 = r1[0], len1 = r1[1];
+      const T *g0 = r0+2, *g1 = r1+2;
+      double sum = 0;
+      for(int i=0;i<len0;i++){
+        const double *p = pre+(stt0+i)*stride0+stt1;
+        double a = g0[i];
+        double *q = inner+i*len1;
+        for(int j=0;j<len1;j++){
+          double v = p[j]*a*g1[j];
+          q[j] = v;
+          sum += v;
+        }
+      }
+      ll += log(sum);
+      for(int i=0;i<len0;i++){
+        double *o = post+(stt0+i)*stride0+stt1;
+        const double *q = inner+i*len1;
+        for(int j=0;j<len1;j++)
+          o[j] += q[j]/sum;
+      }
     }
     if(loglik)
       *loglik += ll;
@@ -923,11 +983,15 @@ int main_opt(args *arg){
     chr[i] = arg->saf[i]->nChr;
 
   make_folder(foldremapper, foldfactors, foldkeep, arg->fold==1, chr, arg->saf.size());
-  //the simple loops in emStep and lik for one population when nothing is folded
+  //the simple loops in emStep and lik for one or two populations when nothing is folded
   fast1d = arg->saf.size()==1;
-  for(int i=0;fast1d&&i<=chr[0];i++)
-    if(foldremapper[i]!=(size_t)i||foldfactors[i]!=1)
-      fast1d = 0;
+  fast2d = arg->saf.size()==2;
+  size_t nCells = 1;
+  for(size_t i=0;i<arg->saf.size();i++)
+    nCells *= chr[i]+1;
+  for(size_t i=0;(fast1d||fast2d)&&i<nCells;i++)
+    if(foldremapper[i]!=i||foldfactors[i]!=1)
+      fast1d = fast2d = 0;
 
   std::vector<persaf *> &saf =arg->saf;
   for(int i=0;i<saf.size();i++)
