@@ -124,25 +124,29 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
   if(fast1d){
     //one population and no folding: the values of a site are one band [stt,stt+len) of the sfs.
     //The same products and sums in the same order as the general code below, so the same result
+    //The log likelihood is summed in a local variable: loglik points into emp, which the other
+    //threads write next to, and writing it for every site was slow. inner is only read where it
+    //was just written, so it is not set back to 0
+    double ll = 0;
     for(size_t s=start; SIG_COND && s<stop; s++){
-      T *row = gls[0]->mat[!bootstrap ? s : bootstrap[s]];
+      const T *row = gls[0]->mat[!bootstrap ? s : bootstrap[s]];
       int stt = row[0];
       int len = row[1];
       const double *p = pre+stt;
+      const T *g = row+2;
       double sum = 0;
       for(int i=0;i<len;i++){
-        double v = p[i]*row[2+i];
+        double v = p[i]*g[i];
         inner[i] = v;
         sum += v;
       }
-      if(loglik)
-        *loglik += log(sum);
+      ll += log(sum);
       double *q = post+stt;
-      for(int i=0;i<len;i++){
+      for(int i=0;i<len;i++)
         q[i] += inner[i]/sum;
-        inner[i] = 0;
-      }
     }
+    if(loglik)
+      *loglik += ll;
     return;
   }
   size_t ss, lind;
@@ -162,6 +166,7 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
   for (int p = gls.size()-2; p>=0; --p)
     stride[p] = stride[p+1]*(chr[p+1]+1);
 
+  double ll = 0;//summed here and not in *loglik, see above
   for(size_t s=start; SIG_COND && s<stop; s++)
   {
     ss = !bootstrap ? s : bootstrap[s];
@@ -202,8 +207,7 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double sum = 0;
       for(int x=0; x<dim; x++)
 	sum += inner[x];
-      if(loglik)
-	*loglik += log(sum);
+      ll += log(sum);
       for(int x=0; x<dim; x++){
 	post[x] += inner[x]/sum;
 	inner[x] = 0;
@@ -216,8 +220,7 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
     double sum = 0;
     for(size_t i=0; i<touched.size(); i++)
       sum += inner[touched[i]];
-    if(loglik)
-      *loglik += log(sum);
+    ll += log(sum);
     for(size_t i=0; i<touched.size(); i++){
       size_t x = touched[i];
       post[x] += inner[x]/sum;
@@ -225,6 +228,8 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       seen[x] = 0;
     }
   }
+  if(loglik)
+    *loglik += ll;
 }
 
 template <typename T>
