@@ -10,7 +10,8 @@
 #    the last whole EM iteration is written and it exits with 1
 # And window EM (-em window): the same blocks of sites, 2d, -fold,
 # -bootstrap, the same result for the same -seed, close to the accelerated EM,
-# and errors for bad -em, -nblocks, -window and -epochs
+# and errors for bad -em, -nblocks, -window and -epochs. Window EM must give the
+# same sfs with any -P (1 and 2 populations, -fold, -bootstrap)
 # The saf files are made with text2saf.
 #
 # ./testRealSFSOptim.sh angsd
@@ -133,6 +134,14 @@ ${REALSFS} ${L} -em window -seed 5 -P 1 > ${RESDIR}/w2.sfs 2>> ${LOG}
 if ! cmp -s ${RESDIR}/w1.sfs ${RESDIR}/w2.sfs; then
 	problem "-em window -seed 5 gave different sfs with -P 3 and -P 1"
 fi
+#and for 2 populations, -fold 1 and -bootstrap
+for a in "${L} ${L}" "${L} -fold 1" "${L} ${L} -fold 1" "${L} -bootstrap 2"; do
+	${REALSFS} ${a} -em window -epochs 5 -seed 5 -P 3 > ${RESDIR}/p3.sfs 2>> ${LOG}
+	${REALSFS} ${a} -em window -epochs 5 -seed 5 -P 1 > ${RESDIR}/p1.sfs 2>> ${LOG}
+	if [[ ! -s ${RESDIR}/p3.sfs ]] || ! cmp -s ${RESDIR}/p3.sfs ${RESDIR}/p1.sfs; then
+		problem "-em window gave different sfs with -P 3 and -P 1 for '${a}'"
+	fi
+done
 ${REALSFS} ${L} -seed 5 -maxiter 1000 > ${RESDIR}/accl.sfs 2>> ${LOG}
 d=$(paste <(tr ' ' '\n' < ${RESDIR}/w1.sfs) <(tr ' ' '\n' < ${RESDIR}/accl.sfs) | awk 'NF==2{d+=($1>$2?$1-$2:$2-$1); s+=$2} END{printf "%d", (50*d/s>2)}')
 if [[ "${d}" != "0" ]]; then
