@@ -538,6 +538,49 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
   return oldLik;
 }
 
+template <typename T>
+struct expPars
+{
+  std::vector <Matrix<T> *> *gls;
+  size_t from;
+  size_t to;
+};
+
+//the saf files hold log likelihoods, readdata reads them as they are and exp_master takes exp
+//of the sites with all the threads (the same as readGL does with scale2norm)
+template <typename T>
+void *exp_slave(void *p)
+{
+  expPars<T> &pars = *(expPars<T> *) p;
+  std::vector <Matrix<T> *> &gls = *pars.gls;
+  for(size_t i=0;i<gls.size();i++)
+    for(size_t s=pars.from;s<pars.to;s++){
+      T *row = gls[i]->mat[s];
+      for(size_t j=0;j<row[1];j++)
+        row[2+j] = exp(row[2+j]);
+    }
+  pthread_exit(NULL);
+}
+
+template <typename T>
+void exp_master(std::vector <Matrix<T> *> &gls,size_t nSites,int nThreads)
+{
+  pthread_t th[nThreads];
+  expPars<T> pars[nThreads];
+  for(int i=0;i<nThreads;i++){
+    pars[i].gls = &gls;
+    pars[i].from = nSites*i/nThreads;
+    pars[i].to = nSites*(i+1)/nThreads;
+    int rc = pthread_create(&th[i],NULL,exp_slave<T>,(void*) &pars[i]);
+    if(rc){
+      fprintf(stderr,"Error creating thread\n");
+      exit(1);
+    }
+  }
+  for(int i=0;i<nThreads;i++)
+    pthread_join(th[i], NULL);
+}
+
 void make_folder (size_t*& mapping, int*& weight, int*& keep, int fold, int* chr, int npop);
 
 template <typename T>
@@ -594,7 +637,7 @@ int main_opt(args *arg){
   setGloc(saf,nSites);
   size_t nOptimized = 0;
   while(1) {
-    int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,1,0);//read nsites from data
+    int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,0,0);//read nsites from data, exp_master takes exp below
     int b=0;  
 
     //fprintf(stderr,"\t\tRET:%d gls->x:%lu\n",ret,gls[0]->x);
@@ -616,6 +659,7 @@ int main_opt(args *arg){
     if(gls[0]->x==0)
       continue;
     
+    exp_master<T>(gls,gls[0]->x,arg->nThreads);
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
     nOptimized += gls[0]->x;
 
