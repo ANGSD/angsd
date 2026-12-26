@@ -10,12 +10,22 @@ void readGL(persaf *fp, size_t nSites, size_t dim, Matrix<T> *ret, int *pp, int 
 {
   ret->y=dim;
   size_t i;
+  if(ret->chunks && ret->x==0){//new sites (-nSites): the chunks are filled again
+    ret->chunkAt = 0;
+    ret->chunkUsed = 0;
+  }
   for(i=ret->x; SIG_COND&&i<nSites; i++)
   {
     if(i>0 && (i%howOften)==0)
       fprintf(stderr,"\r\t-> Has read %f million sites      ", i/1e6);
     int pos;
+    if(ret->chunks){
+      ret->mat[i] = row_room(ret);
+      ret->mat[i][1] = dim;//iter_read only makes a new row if the band is longer than this
+    }
     size_t bytes_read = iter_read(fp, ret->mat[i], ret->buffer, &pos);
+    if(ret->chunks && bytes_read!=0)
+      row_keep(ret, ret->mat[i][1]);
     if(pp!=NULL)
       pp[i] = pos;
     if(bytes_read!=0 && bytes_read < sizeof(T)*ret->mat[i][1])
