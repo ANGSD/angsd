@@ -620,9 +620,12 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
 template <typename T>
 struct expPars
 {
-  std::vector <Matrix<T> *> *gls;
-  size_t from;
-  size_t to;
+  //the pieces: the rows mat[from[k],to[k]) of mats[k]
+  std::vector <Matrix<T> *> *mats;
+  std::vector<size_t> *from;
+  std::vector<size_t> *to;
+  int threadId;//this thread does the pieces threadId, threadId+nThreads, ...
+  int nThreads;
 };
 
 //the saf files hold log likelihoods, readdata reads them as they are and exp_master takes exp
@@ -631,25 +634,45 @@ template <typename T>
 void *exp_slave(void *p)
 {
   expPars<T> &pars = *(expPars<T> *) p;
-  std::vector <Matrix<T> *> &gls = *pars.gls;
-  for(size_t i=0;i<gls.size();i++)
-    for(size_t s=pars.from;s<pars.to;s++){
-      T *row = gls[i]->mat[s];
+  for(size_t k=pars.threadId;k<pars.mats->size();k+=pars.nThreads)
+    for(size_t s=(*pars.from)[k];s<(*pars.to)[k];s++){
+      T *row = (*pars.mats)[k]->mat[s];
       for(size_t j=0;j<row[1];j++)
         row[2+j] = exp(row[2+j]);
     }
   pthread_exit(NULL);
 }
 
+//the rows of a population (or for window EM of each of its blocks) are split in pieces of at
+//most nSites/nThreads sites
 template <typename T>
 void exp_master(std::vector <Matrix<T> *> &gls,size_t nSites,int nThreads)
 {
+  std::vector<Matrix<T> *> all;
+  for(size_t p=0;p<gls.size();p++)
+    if(gls[p]->blocks)
+      all.insert(all.end(),gls[p]->blocks,gls[p]->blocks+gls[p]->nBlocks);
+    else
+      all.push_back(gls[p]);
+  size_t most = nSites/nThreads+1;
+  std::vector<Matrix<T> *> mats;
+  std::vector<size_t> from,to;
+  for(size_t m=0;m<all.size();m++){
+    size_t n = all[m]->x, k = (n+most-1)/most;
+    for(size_t i=0;i<k;i++){
+      mats.push_back(all[m]);
+      from.push_back(n*i/k);
+      to.push_back(n*(i+1)/k);
+    }
+  }
   pthread_t th[nThreads];
   expPars<T> pars[nThreads];
   for(int i=0;i<nThreads;i++){
-    pars[i].gls = &gls;
-    pars[i].from = nSites*i/nThreads;
-    pars[i].to = nSites*(i+1)/nThreads;
+    pars[i].mats = &mats;
+    pars[i].from = &from;
+    pars[i].to = &to;
+    pars[i].threadId = i;
+    pars[i].nThreads = nThreads;
     int rc = pthread_create(&th[i],NULL,exp_slave<T>,(void*) &pars[i]);
     if(rc){
       fprintf(stderr,"Error creating thread\n");
@@ -694,10 +717,6 @@ int main_opt(args *arg){
     else if(arg->whichFst==0||arg->whichFst==1)
       calcCoef((int)saf[0]->nChr,(int)saf[1]->nChr,&fstA,&fstB,arg->whichFst);
   }
-  if(arg->emAccl==2){
-    fprintf(stderr,"\t-> Window EM (-em window, -m 2) is not implemented yet\n");
-    exit(1);
-  }
   size_t nSites = arg->nSites;
   if(nSites == 0){//if no -nSites is specified
     nSites=calc_nsites(saf,arg);
@@ -717,6 +736,9 @@ int main_opt(args *arg){
   for(int i=0;i<saf.size();i++){
     gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
     gls.back()->chunks = new std::vector<T*>;//the rows in big chunks
+    //window EM: the sites are read into blocks at random, not with -bootstrap (it samples sites)
+    if(arg->emAccl==2&&arg->bootstrap==0)
+      use_blocks(gls.back(),nSites,arg->nBlocks,(unsigned long)arg->seed);
   }
 
   int ndim=(int) parspace(saf);
@@ -755,6 +777,27 @@ int main_opt(args *arg){
     
     exp_master<T>(gls,gls[0]->x,arg->nThreads);
     fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
+    if(arg->emAccl==2){
+      if(gls[0]->blocks){
+        size_t least = gls[0]->x, most = 0;
+        for(int b=0;b<gls[0]->nBlocks;b++){
+          least = std::min(least,gls[0]->blocks[b]->x);
+          most = std::max(most,gls[0]->blocks[b]->x);
+        }
+        fprintf(stderr,"\t-> The sites are in %d blocks with %lu to %lu sites\n",gls[0]->nBlocks,least,most);
+        for(int b=0;arg->verbose&&b<gls[0]->nBlocks;b++)
+          for(size_t p=0;p<gls.size();p++)
+            for(size_t s=0;s<gls[p]->blocks[b]->x;s++){
+              T *row = gls[p]->blocks[b]->mat[s];
+              fprintf(stdout,"%d\t%lu\t%d\t%d",b,p,(int)row[0],(int)row[1]);
+              for(int j=0;j<row[1];j++)
+                fprintf(stdout,"\t%f",row[2+j]);
+              fprintf(stdout,"\n");
+            }
+      }
+      fprintf(stderr,"\t-> Window EM (-em window, -m 2) is not implemented yet\n");
+      exit(1);
+    }
     nOptimized += gls[0]->x;
 
     //nspope; calculate the first site and the number of sites for each chr. Chromosomes
