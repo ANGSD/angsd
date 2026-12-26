@@ -74,10 +74,6 @@ check "-nSites 10" "10 10 10 " ${A} -nSites 10 -seed -1
 check "-nSites 15" "15 15 " ${A} -nSites 15 -seed -1
 check "-nSites 7" "7 7 7 7 2 " ${A} -nSites 7 -seed -1
 check "-r 2 -nSites 5" "5 5 " ${A} -r 2 -nSites 5 -seed -1
-n=$(${REALSFS} winsfs ${A} -win 2 -step 2 -nSites 10 -seed -1 2>&1 > /dev/null | grep -c "Will run optimization")
-if [[ ${n} -ne 3 ]]; then
-	problem "winsfs -nSites 10 used ${n} blocks of sites, not 3"
-fi
 
 #-resample_chr must draw 3 chromosomes with 9 sites (b doesn't have position 5)
 ${REALSFS} ${A} ${B} -bootstrap 3 -resample_chr 1 -seed 1 2>&1 > /dev/null | grep "Resampled" > ${RESDIR}/resampled.txt

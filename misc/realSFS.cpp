@@ -1137,7 +1137,6 @@ int main(int argc,char **argv)
     fprintf(stderr, "\tprint_header\t\t(print SAF index information)\n");
     fprintf(stderr, "\tsaf2theta\t\t(create inputs for theta calculation in bands)\n");
     fprintf(stderr, "\ttext2saf\t\t(convert text saffile to binary safv4 file)\n");
-    fprintf(stderr, "\twinsfs\t\t\t(experimental: an SFS for each block of -nsites sites)\n");
     fprintf(stderr, "Examples:\n");
     fprintf(stderr,"\t#one-dimensional SFS\n");
     fprintf(stderr,"\t./realSFS deme.saf.idx\n\n");
@@ -1187,24 +1186,8 @@ int main(int argc,char **argv)
   }
   else if(!strcasecmp(*argv,"winsfs"))
   {
-    if(argc==1){
-      fprintf(stderr,"Usage:\n\trealSFS winsfs [options] deme1.saf.idx [deme2.saf.idx ...] -nsites INT -win INT\n");
-      fprintf(stderr,"Options:\n");
-      fprintf(stderr,"\t-nsites INT\t(number of sites in each block)\n");
-      fprintf(stderr,"\t-win INT\t(number of blocks to keep)\n");
-      fprintf(stderr,"\tand the options of 'realSFS' for the EM (-P -tole -maxiter -sfs -emaccl -fold -seed -r -sites)\n");
-      fprintf(stderr,"Notes:\n");
-      fprintf(stderr,"\tExperimental. The SFS is estimated for each block of -nsites sites (with new start values, or -sfs) and written\n");
-      fprintf(stderr,"\ton a line 'atwin[i] nsites:N' followed by the SFS. The blocks are in the order of the saf files.\n");
-      fprintf(stderr,"\tThe winsfs program (https://github.com/malthesr/winsfs) is a different and more complete implementation.\n");
-      return 0;
-    }
-    args *arg = getArgs(--argc,++argv);
-    if(arg->saf.size()==0){
-      fprintf(stderr,"\t-> Must supply at least one saf.idx file\n");
-      exit(1);
-    }
-    main_opt2<float>(arg);
+    fprintf(stderr,"\t-> 'realSFS winsfs' has been removed (it estimated an SFS for each block of -nsites sites)\n");
+    exit(1);
   }
   else if(!strcasecmp(*argv,"print_header"))
     print_header(--argc,++argv);

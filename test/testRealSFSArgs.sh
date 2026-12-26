@@ -5,7 +5,6 @@
 #  - exit with 0 for wrong or missing options, for a region or -sites without
 #    sites (with no output), and in saf2theta, fst index, print_header and bins
 #  - take an unknown option as a saf file
-#  - do nothing with exit 0 for winsfs without -win
 #  - allocate memory for stop-start sites with -r, also when the chromosome has
 #    far fewer sites
 #  - call dirname twice on the saf name for print -oldout, which glibc changes,
@@ -105,7 +104,6 @@ done
 fails "-fstout without a value" "Option -fstout needs a value" fst index ${P1} ${P2} -sfs ${RESDIR}/flat2d.sfs -fstout
 fails "an unknown option" "Unknown option: '-maxiterr'" ${P1} -maxiterr 5
 fails "no saf files" "Must supply at least one saf.idx file" -P 2
-fails "winsfs without saf files" "Must supply at least one saf.idx file" winsfs -P 2
 fails "print without saf files" "Must supply at least one saf.idx file" print -P 2
 fails "dadi without saf files" "Must supply at least one saf.idx file" dadi -P 2
 fails "-resample_chr without -bootstrap" "Cannot use -resample_chr" ${P1} -resample_chr 1
@@ -114,8 +112,7 @@ fails "-r with a chromosome not in the saf" "Problem finding chromosome: '9'" ${
 fails "-win without -step" "Both -win and -step must be supplied" fst stats2 ${RESDIR}/fst.fst.idx -win 100
 fails "-r with a region without sites" "No sites to use" ${P1} -r 1:100-200
 fails "-sites without sites in the saf" "No sites to use" ${P1} -sites ${RESDIR}/sites9.txt
-fails "winsfs without -win" "winsfs needs" winsfs ${P1}
-fails "winsfs with a region without sites" "No sites to use" winsfs ${P1} -win 5 -step 5 -r 1:100-200
+fails "winsfs, which is removed" "has been removed" winsfs ${P1}
 fails "saf2theta without -outname" "Must supply -outname" saf2theta ${P1} -sfs ${RESDIR}/flat.sfs
 fails "saf2theta with two saf files" "Must supply one, and only one saf.idx file" saf2theta ${P1} ${P2} -sfs ${RESDIR}/flat.sfs -outname ${RESDIR}/bad
 fails "saf2theta without -sfs" "Must supply one, and only one -sfs" saf2theta ${P1} -outname ${RESDIR}/bad
