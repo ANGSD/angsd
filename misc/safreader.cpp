@@ -496,8 +496,16 @@ size_t iter_read(persaf *saf, T *&data, T *buffer, int *pos)
     fprintf(stderr,"[%s] Problem with %s: band start %d and length %d don't fit in the %lu values of nChr %lu, the saf file is broken\n",__FUNCTION__,saf->fname,band[0],band[1],saf->nChr+1,saf->nChr);
     exit(1);
   }
+  //a site that is kept is read straight into data, the others into buffer
+  int keepSite = saf->toKeep==NULL || saf->toKeep->d[saf->at+1];
+  if(keepSite && (data==NULL || band[1]>data[1])){
+    delete [] data;
+    data = new float[band[1]+2];
+    data[1] = band[1];//its length, also if the read below fails
+  }
+  T *to = keepSite ? data+2 : buffer;
   //not really sure why this was set conditional of saf->kind
-  ret = saf->kind!=1 ? bgzf_read(saf->saf, buffer, band[1]*sizeof(T)) : band[1];
+  ret = saf->kind!=1 ? bgzf_read(saf->saf, to, band[1]*sizeof(T)) : band[1];
   if(ret==0)
     return ret;
   ASSERT(ret==band[1]*sizeof(T));
@@ -508,16 +516,10 @@ size_t iter_read(persaf *saf, T *&data, T *buffer, int *pos)
     *pos = saf->ppos[saf->at];
   //   fprintf(stderr,"[%s] posi:%d\n",__FUNCTION__,*pos);
 
-  if(saf->toKeep==NULL || saf->toKeep->d[saf->at])
+  if(keepSite)
   {
-    if(data==NULL ||band[1]>data[1]){
-      delete [] data;
-      data = new float[band[1]+2];  
-    }
-    
     data[0] = static_cast<T>(band[0]);
     data[1] = static_cast<T>(band[1]);
-    memcpy(data+2, buffer, band[1]*sizeof(T));
     return ret;
   }
 
