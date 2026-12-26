@@ -694,6 +694,10 @@ int main_opt(args *arg){
     else if(arg->whichFst==0||arg->whichFst==1)
       calcCoef((int)saf[0]->nChr,(int)saf[1]->nChr,&fstA,&fstB,arg->whichFst);
   }
+  if(arg->emAccl==2){
+    fprintf(stderr,"\t-> Window EM (-em window, -m 2) is not implemented yet\n");
+    exit(1);
+  }
   size_t nSites = arg->nSites;
   if(nSites == 0){//if no -nSites is specified
     nSites=calc_nsites(saf,arg);

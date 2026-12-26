@@ -16,7 +16,9 @@ typedef struct {
   std::vector<persaf *> saf;
   //  char *fname;
   int onlyOnce;
-  int emAccl;
+  int emAccl;//0: regular EM, 1: accelerated EM, 2: window EM
+  int nBlocks;//window EM: the number of blocks of sites
+  int winBlocks;//window EM: the sfs is the mean of the estimates from the last winBlocks blocks
   char *outname;
   int win;
   int step;

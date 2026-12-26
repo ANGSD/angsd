@@ -8,6 +8,8 @@
 #  - overflow the stack for -m 0 with a large sfs (101^3 values)
 #  - on ctrl+c write an sfs from part of the sites with exit 0. Now the sfs of
 #    the last whole EM iteration is written and it exits with 1
+# And the options of window EM: errors for bad -em, -m, -nblocks, -winblocks
+# and -maxiter
 # The saf files are made with text2saf.
 #
 # ./testRealSFSOptim.sh angsd
@@ -74,6 +76,19 @@ check "-nSites 10" "10 10 10 " ${A} -nSites 10 -m 1 -seed -1
 check "-nSites 15" "15 15 " ${A} -nSites 15 -m 1 -seed -1
 check "-nSites 7" "7 7 7 7 2 " ${A} -nSites 7 -m 1 -seed -1
 check "-r 2 -nSites 5" "5 5 " ${A} -r 2 -nSites 5 -m 1 -seed -1
+if ! cmp -s <(${REALSFS} ${A} -em accel -seed 3 2>/dev/null) <(${REALSFS} ${A} -m 1 -seed 3 2>/dev/null); then
+	problem "-em accel and -m 1 gave different sfs"
+fi
+if ! cmp -s <(${REALSFS} ${A} -em em -seed 3 2>/dev/null) <(${REALSFS} ${A} -emaccl 0 -seed 3 2>/dev/null); then
+	problem "-em em and -emaccl 0 gave different sfs"
+fi
+for a in "-em foo" "-m 3" "-m -1" "-m x" "-m 1x" "-emaccl 3" "-em window -nblocks 0" "-em window -nblocks 65536" "-em window -nblocks 10 -winblocks 11" "-em window -winblocks 0" "-em window -maxiter 0"; do
+	${REALSFS} ${A} ${a} > /dev/null 2>> ${LOG}
+	e=$?
+	if [[ ${e} -ne 1 ]]; then
+		problem "'${a}' exited with ${e}, not 1"
+	fi
+done
 
 #-resample_chr must draw 3 chromosomes with 9 sites (b doesn't have position 5)
 ${REALSFS} ${A} ${B} -m 1 -bootstrap 3 -resample_chr 1 -seed 1 2>&1 > /dev/null | grep "Resampled" > ${RESDIR}/resampled.txt

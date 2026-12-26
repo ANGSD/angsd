@@ -20,11 +20,13 @@ args * getArgs(int argc,char **argv){
   p->chooseChr=NULL;
   p->start=p->stop=-1;
   p->maxIter=1e2;
-  p->tole=1e-10;
+  p->tole=-1;//set below, the default depends on the EM
   p->nThreads=4;
   p->nSites =0;
   p->onlyOnce = 0;
   p->emAccl =1;
+  p->nBlocks = 500;
+  p->winBlocks = -1;//nBlocks/5
   p->outname = NULL;
   p->start=p->stop=-1;
   p->win=p->step=-1;
@@ -37,8 +39,10 @@ args * getArgs(int argc,char **argv){
   p->remapping=0;
   p->ref=p->anc=NULL;
   p->banded=0;
-  if(argc==0)
+  if(argc==0){
+    p->tole = 1e-10;
     return p;
+  }
 
   while(*argv){
     //    fprintf(stderr,"%s\n",*argv);
@@ -80,10 +84,34 @@ args * getArgs(int argc,char **argv){
       p->nSites = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-block"))
       p->nSites = atol(argval(argv));
-    else  if(!strcasecmp(*argv,"-m"))
-      p->emAccl = atoi(argval(argv));
-    else  if(!strcasecmp(*argv,"-emaccl"))
-      p->emAccl = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-m")||!strcasecmp(*argv,"-emaccl")){
+      char *opt = *argv;
+      char *val = argval(argv);
+      char *end = NULL;
+      long m = strtol(val,&end,10);
+      if(*val=='\0'||*end!='\0'||m<0||m>2){
+        fprintf(stderr,"\t-> %s must be 0 (regular EM), 1 (accelerated EM) or 2 (window EM), not \'%s\'\n",opt,val);
+        exit(1);
+      }
+      p->emAccl = m;
+    }
+    else  if(!strcasecmp(*argv,"-em")){
+      char *val = argval(argv);
+      if(!strcasecmp(val,"em"))
+        p->emAccl = 0;
+      else if(!strcasecmp(val,"accel"))
+        p->emAccl = 1;
+      else if(!strcasecmp(val,"window"))
+        p->emAccl = 2;
+      else{
+        fprintf(stderr,"\t-> -em must be em, accel or window, not \'%s\'\n",val);
+        exit(1);
+      }
+    }
+    else  if(!strcasecmp(*argv,"-nblocks"))
+      p->nBlocks = atoi(argval(argv));
+    else  if(!strcasecmp(*argv,"-winblocks"))
+      p->winBlocks = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-seed"))
       p->seed = atol(argval(argv));
     else  if(!strcasecmp(*argv,"-onlyonce"))
@@ -112,6 +140,25 @@ args * getArgs(int argc,char **argv){
   }
   for(int i=0;i<p->saf.size();i++)
     persaf_set_threads(p->saf[i],p->nThreads);
+  //window EM compares the log likelihood per site between epochs, 2e-7 is the same as the
+  //default of winsfs (1e-4 for the sum over 500 blocks of the log likelihood per site)
+  if(p->tole<0)
+    p->tole = p->emAccl==2?2e-7:1e-10;
+  if(p->emAccl==2){
+    if(p->nBlocks<1||p->nBlocks>65535||p->maxIter<1||(p->winBlocks!=-1&&p->winBlocks<1)){
+      fprintf(stderr,"\t-> -nblocks must be from 1 to 65535, and -winblocks and -maxiter at least 1 for window EM\n");
+      exit(1);
+    }
+    if(p->winBlocks==-1)
+      p->winBlocks = p->nBlocks/5>0?p->nBlocks/5:1;
+    if(p->winBlocks>p->nBlocks){
+      fprintf(stderr,"\t-> -winblocks (%d) can't be larger than -nblocks (%d)\n",p->winBlocks,p->nBlocks);
+      exit(1);
+    }
+    if(p->nSites)
+      fprintf(stderr,"\t-> Warning: with -nsites window EM is done for each block of -nsites sites, not for all sites\n");
+    fprintf(stderr,"\t-> Window EM: blocks:%d window:%d epochs(-maxiter):%d tole(per site):%e\n",p->nBlocks,p->winBlocks,p->maxIter,p->tole);
+  }
   //-seed 0: new start values and bootstrap samples every run, -seed -1: flat start values and a fixed seed
   if(p->seed==0){
     p->seed = time(NULL)^((long)getpid()<<16);
