@@ -710,8 +710,10 @@ int main_opt(args *arg){
   fprintf(stderr,"\t-> The choice of -nSites will require atleast: %f megabyte memory, that is at least: %.2f%% of total memory\n",bytes_req_megs,bytes_req_megs*100/mem_avail_megs);
   
   std::vector<Matrix<T> *> gls;
-  for(int i=0;i<saf.size();i++)
+  for(int i=0;i<saf.size();i++){
     gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
+    gls.back()->chunks = new std::vector<T*>;//the rows in big chunks
+  }
 
   int ndim=(int) parspace(saf);
   double *sfs=new double[ndim];
