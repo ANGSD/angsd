@@ -49,7 +49,7 @@ fi
 SAF=${RESDIR}/s.saf.idx
 
 #blocks of 40 sites, one sfs per line
-if ! ${REALSFS} ${SAF} -nSites 40 -maxIter 5 > ${RESDIR}/blocks.sfs 2>>${LOG}; then
+if ! ${REALSFS} ${SAF} -m 1 -nSites 40 -maxIter 5 > ${RESDIR}/blocks.sfs 2>>${LOG}; then
 	problem "realSFS -nSites exited with an error"
 	exit 1
 fi
@@ -66,7 +66,7 @@ for prog in saf2theta optim; do
 	if [[ ${prog} == saf2theta ]]; then
 		run(){ ${REALSFS} saf2theta ${SAF} -sfs $1 -outname ${RESDIR}/theta_$2; }
 	else
-		run(){ ${REALSFS} ${SAF} -sfs $1 -maxIter 5 > ${RESDIR}/optim_$2.sfs; }
+		run(){ ${REALSFS} ${SAF} -m 1 -sfs $1 -maxIter 5 > ${RESDIR}/optim_$2.sfs; }
 	fi
 
 	run ${RESDIR}/blocks.sfs blocks > ${RESDIR}/${prog}_blocks.log 2>&1

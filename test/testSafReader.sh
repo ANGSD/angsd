@@ -89,7 +89,7 @@ seq 1 1500 | awk '{printf "c%d\t1\t0\t-1\t-2\n", $1}' > ${RESDIR}/many.txt
 if ! ${REALSFS} text2saf ${RESDIR}/many.txt -outnames ${RESDIR}/many -nchr 2 -isbanded 0 >> ${LOG} 2>&1; then
 	problem "text2saf of 1500 chromosomes exited with an error"
 else
-	n=$(${REALSFS} ${RESDIR}/many.saf.idx 2>&1 > /dev/null | grep -c "will be silenced")
+	n=$(${REALSFS} ${RESDIR}/many.saf.idx -m 1 2>&1 > /dev/null | grep -c "will be silenced")
 	if [[ ${n} -ne 1 ]]; then
 		problem "realSFS of 1500 chromosomes wrote ${n} times that new scaffolds will be silenced, not once"
 	fi

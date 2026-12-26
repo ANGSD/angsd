@@ -41,13 +41,13 @@ ${WDIR}/angsd -glf ${ODIR}/pop2.glf.gz -nind 15 -doSaf 1 -out ${ODIR}/pop2 -fai 
 ${WDIR}/angsd -glf ${ODIR}/pop3.glf.gz -nind 17 -doSaf 1 -out ${ODIR}/pop3 -fai ${ODIR}/fai.fai -issim 1 -scoretol 1e-16   2>>${LOG}
 
 echo "Calculating perpop sfs based on the perpop saf" >>${LOG} 2>&1
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx -seed -1 >${ODIR}/pop1.saf.idx.ml 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx -seed -1 >${ODIR}/pop2.saf.idx.ml 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop3.saf.idx -seed -1 >${ODIR}/pop3.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx -m 1 -seed -1 >${ODIR}/pop1.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx -m 1 -seed -1 >${ODIR}/pop2.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop3.saf.idx -m 1 -seed -1 >${ODIR}/pop3.saf.idx.ml 2>>${LOG}
 echo "Calculating parwise 2d sfs" >>${LOG} 2>&1
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop2.saf.idx -seed -1 >${ODIR}/pop1.pop2.saf.idx.ml 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop3.saf.idx -seed -1 >${ODIR}/pop1.pop3.saf.idx.ml 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx ${ODIR}/pop3.saf.idx -seed -1 >${ODIR}/pop2.pop3.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop2.saf.idx -m 1 -seed -1 >${ODIR}/pop1.pop2.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop3.saf.idx -m 1 -seed -1 >${ODIR}/pop1.pop3.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx ${ODIR}/pop3.saf.idx -m 1 -seed -1 >${ODIR}/pop2.pop3.saf.idx.ml 2>>${LOG}
 echo "Calculating fst index for 3 pairwise, and multi fst" >>${LOG} 2>&1
 ${WDIR}/misc/realSFS fst index ${ODIR}/pop1.saf.idx ${ODIR}/pop2.saf.idx -fstout ${ODIR}/pop1.pop2 -sfs ${ODIR}/pop1.pop2.saf.idx.ml 2>>${LOG}
 ${WDIR}/misc/realSFS fst index ${ODIR}/pop1.saf.idx ${ODIR}/pop3.saf.idx -fstout ${ODIR}/pop1.pop3 -sfs ${ODIR}/pop1.pop3.saf.idx.ml 2>>${LOG}
@@ -60,16 +60,16 @@ ${WDIR}/misc/realSFS fst stats ${ODIR}/pop2.pop3.fst.idx >${ODIR}/pop2.pop3.fst.
 ${WDIR}/misc/realSFS fst stats ${ODIR}/pop1.pop2.pop3.fst.idx >${ODIR}/pop1.pop2.pop3.fst.idx.res 2>>${LOG}
 
 echo "Calculating parwise 1d sfs (folded)" >>${LOG} 2>&1
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx -seed -1 -fold 1 >${ODIR}/pop1.saf.idx.ml.fold 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx -seed -1 -fold 1 >${ODIR}/pop2.saf.idx.ml.fold 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop3.saf.idx -seed -1 -fold 1 >${ODIR}/pop3.saf.idx.ml.fold 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx -m 1 -seed -1 -fold 1 >${ODIR}/pop1.saf.idx.ml.fold 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx -m 1 -seed -1 -fold 1 >${ODIR}/pop2.saf.idx.ml.fold 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop3.saf.idx -m 1 -seed -1 -fold 1 >${ODIR}/pop3.saf.idx.ml.fold 2>>${LOG}
 
 
 
 echo "Calculating parwise 2d sfs (folded)" >>${LOG} 2>&1
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop2.saf.idx -seed -1 -fold 1 >${ODIR}/pop1.pop2.saf.idx.ml.fold 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop3.saf.idx -seed -1 -fold 1 >${ODIR}/pop1.pop3.saf.idx.ml.fold 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx ${ODIR}/pop3.saf.idx -seed -1 -fold 1 >${ODIR}/pop2.pop3.saf.idx.ml.fold 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop2.saf.idx -m 1 -seed -1 -fold 1 >${ODIR}/pop1.pop2.saf.idx.ml.fold 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx ${ODIR}/pop3.saf.idx -m 1 -seed -1 -fold 1 >${ODIR}/pop1.pop3.saf.idx.ml.fold 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx ${ODIR}/pop3.saf.idx -m 1 -seed -1 -fold 1 >${ODIR}/pop2.pop3.saf.idx.ml.fold 2>>${LOG}
 ##need to fix below still
 echo "Calculating fst index for 3 pairwise, and multi fst" >>${LOG} 2>&1
 ${WDIR}/misc/realSFS fst index ${ODIR}/pop1.saf.idx ${ODIR}/pop2.saf.idx -fstout ${ODIR}/pop1.pop2.fold -sfs ${ODIR}/pop1.pop2.saf.idx.ml.fold -fold 1 2>>${LOG}

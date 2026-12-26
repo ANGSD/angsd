@@ -23,10 +23,10 @@ mkdir -p ${RESDIR}
 ${ANGSD} -bam bamlikes/bam.filelist -GL 1 -doSaf 1 -anc thetacat/ref.fa -out ${RESDIR}/pop >> ${LOG} 2>&1 || { echo "angsd -doSaf failed"; cat ${LOG}; exit 1; }
 
 for r in a b; do
-	${REALSFS} ${RESDIR}/pop.saf.idx -bootstrap 3 > ${RESDIR}/default_${r}.sfs 2>> ${LOG} || { echo "realSFS -bootstrap failed"; cat ${LOG}; exit 1; }
+	${REALSFS} ${RESDIR}/pop.saf.idx -m 1 -bootstrap 3 > ${RESDIR}/default_${r}.sfs 2>> ${LOG} || { echo "realSFS -bootstrap failed"; cat ${LOG}; exit 1; }
 	sleep 1
-	${REALSFS} ${RESDIR}/pop.saf.idx -bootstrap 3 -seed 7 > ${RESDIR}/seed7_${r}.sfs 2>> ${LOG} || { echo "realSFS -bootstrap -seed 7 failed"; cat ${LOG}; exit 1; }
-	${REALSFS} ${RESDIR}/pop.saf.idx -bootstrap 3 -seed -1 > ${RESDIR}/flat_${r}.sfs 2> ${RESDIR}/flat_${r}.log || { echo "realSFS -bootstrap -seed -1 failed"; cat ${RESDIR}/flat_${r}.log; exit 1; }
+	${REALSFS} ${RESDIR}/pop.saf.idx -m 1 -bootstrap 3 -seed 7 > ${RESDIR}/seed7_${r}.sfs 2>> ${LOG} || { echo "realSFS -bootstrap -seed 7 failed"; cat ${LOG}; exit 1; }
+	${REALSFS} ${RESDIR}/pop.saf.idx -m 1 -bootstrap 3 -seed -1 > ${RESDIR}/flat_${r}.sfs 2> ${RESDIR}/flat_${r}.log || { echo "realSFS -bootstrap -seed -1 failed"; cat ${RESDIR}/flat_${r}.log; exit 1; }
 	cat ${RESDIR}/flat_${r}.log >> ${LOG}
 done
 

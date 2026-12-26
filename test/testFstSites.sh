@@ -68,7 +68,7 @@ for c in 1 2 3; do
 	fi
 done
 
-if ! ${REALSFS} ${P1} ${P2} -maxIter 5 > ${RESDIR}/2d.sfs 2>>${LOG}; then
+if ! ${REALSFS} ${P1} ${P2} -m 1 -maxIter 5 > ${RESDIR}/2d.sfs 2>>${LOG}; then
 	problem "realSFS 2d sfs exited with an error"
 fi
 if ! ${REALSFS} fst index ${P1} ${P2} -sfs ${RESDIR}/2d.sfs -fstout ${RESDIR}/all >> ${LOG} 2>&1; then
@@ -104,7 +104,7 @@ for name in 2 12 23 13; do
 	fi
 
 	#2d sfs and print with -sites read all pops in sync
-	if ! ${REALSFS} ${P1} ${P2} -sites ${sites} -maxIter 5 > ${out}.sfs 2> ${out}.sfs.log; then
+	if ! ${REALSFS} ${P1} ${P2} -sites ${sites} -m 1 -maxIter 5 > ${out}.sfs 2> ${out}.sfs.log; then
 		cat ${out}.sfs.log >> ${LOG}
 		problem "2d sfs with -sites on chr ${name} exited with an error"
 	fi
@@ -118,7 +118,7 @@ ${REALSFS} print ${P1} ${P2} -r 3 -sites ${RESDIR}/sites2 > ${RESDIR}/r3.txt 2>>
 if [[ -s ${RESDIR}/r3.txt ]]; then
 	problem "realSFS print -r 3 with -sites only on chr 2 gives sites"
 fi
-${REALSFS} ${P1} ${P2} -r 3 -sites ${RESDIR}/sites2 -maxIter 5 > ${RESDIR}/r3.sfs 2>>${LOG}
+${REALSFS} ${P1} ${P2} -r 3 -sites ${RESDIR}/sites2 -m 1 -maxIter 5 > ${RESDIR}/r3.sfs 2>>${LOG}
 if [[ -s ${RESDIR}/r3.sfs ]]; then
 	problem "realSFS -r 3 with -sites only on chr 2 gives an sfs"
 fi

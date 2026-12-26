@@ -69,14 +69,14 @@ check(){
 		problem "${what} gave sfs with '${got}' sites, not '${expected}'"
 	fi
 }
-check "no -nSites" "30 " ${A} -seed -1
-check "-nSites 10" "10 10 10 " ${A} -nSites 10 -seed -1
-check "-nSites 15" "15 15 " ${A} -nSites 15 -seed -1
-check "-nSites 7" "7 7 7 7 2 " ${A} -nSites 7 -seed -1
-check "-r 2 -nSites 5" "5 5 " ${A} -r 2 -nSites 5 -seed -1
+check "no -nSites" "30 " ${A} -m 1 -seed -1
+check "-nSites 10" "10 10 10 " ${A} -nSites 10 -m 1 -seed -1
+check "-nSites 15" "15 15 " ${A} -nSites 15 -m 1 -seed -1
+check "-nSites 7" "7 7 7 7 2 " ${A} -nSites 7 -m 1 -seed -1
+check "-r 2 -nSites 5" "5 5 " ${A} -r 2 -nSites 5 -m 1 -seed -1
 
 #-resample_chr must draw 3 chromosomes with 9 sites (b doesn't have position 5)
-${REALSFS} ${A} ${B} -bootstrap 3 -resample_chr 1 -seed 1 2>&1 > /dev/null | grep "Resampled" > ${RESDIR}/resampled.txt
+${REALSFS} ${A} ${B} -m 1 -bootstrap 3 -resample_chr 1 -seed 1 2>&1 > /dev/null | grep "Resampled" > ${RESDIR}/resampled.txt
 n=$(grep -c "Resampled 3 chromosomes to get 27 total sites" ${RESDIR}/resampled.txt)
 if [[ ${n} -ne 3 ]]; then
 	problem "-resample_chr with 2 populations didn't resample 3 chromosomes with 27 sites: $(cat ${RESDIR}/resampled.txt)"
@@ -84,11 +84,11 @@ fi
 #and 3 chromosomes with -sites on all of them
 printf "1\t1\n1\t2\n2\t1\n3\t1\n" > ${RESDIR}/sites.txt
 ${ANGSD} sites index ${RESDIR}/sites.txt >> ${LOG} 2>&1
-n=$(${REALSFS} ${A} -sites ${RESDIR}/sites.txt -bootstrap 3 -resample_chr 1 -seed 1 2>&1 > /dev/null | grep -c "Resampled 3 chromosomes")
+n=$(${REALSFS} ${A} -sites ${RESDIR}/sites.txt -m 1 -bootstrap 3 -resample_chr 1 -seed 1 2>&1 > /dev/null | grep -c "Resampled 3 chromosomes")
 if [[ ${n} -ne 3 ]]; then
 	problem "-resample_chr with -sites didn't resample 3 chromosomes"
 fi
-${REALSFS} ${A} -nSites 15 -bootstrap 2 -resample_chr 1 > /dev/null 2> ${RESDIR}/err.txt
+${REALSFS} ${A} -m 1 -nSites 15 -bootstrap 2 -resample_chr 1 > /dev/null 2> ${RESDIR}/err.txt
 e=$?
 cat ${RESDIR}/err.txt >> ${LOG}
 if [[ ${e} -ne 1 ]] || ! grep -q "Cannot use -resample_chr with -nSites" ${RESDIR}/err.txt; then
@@ -125,7 +125,7 @@ for m in 0 1; do
 		problem "ctrl+c with -m ${m} wrote sfs with '${n}' sites, not one with 20000"
 	fi
 	lik=$(grep "Interrupted: the sfs is from EM iteration" ${RESDIR}/err.txt | sed 's/.*(likelihood \([-0-9.]*\)).*/\1/')
-	startlik=$(${REALSFS} ${RESDIR}/long.saf.idx -sfs ${RESDIR}/int.sfs -maxiter 0 -P 1 2>&1 > /dev/null | grep "^startlik=" | cut -d= -f2)
+	startlik=$(${REALSFS} ${RESDIR}/long.saf.idx -sfs ${RESDIR}/int.sfs -m 1 -maxiter 0 -P 1 2>&1 > /dev/null | grep "^startlik=" | cut -d= -f2)
 	if [[ -z "${lik}" || "${lik}" != "${startlik}" ]]; then
 		problem "ctrl+c with -m ${m} gave likelihood '${lik}', but the written sfs has '${startlik}'"
 	fi

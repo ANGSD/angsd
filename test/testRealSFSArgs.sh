@@ -64,13 +64,13 @@ works(){
 		problem "${what} exited with an error"
 	fi
 }
-works "the sfs" ${P1} -maxiter 2
-works "the 2d sfs" ${P1} ${P2} -maxiter 2
+works "the sfs" ${P1} -m 1 -maxiter 2
+works "the 2d sfs" ${P1} ${P2} -m 1 -maxiter 2
 works "saf2theta" saf2theta ${P1} -sfs ${RESDIR}/flat.sfs -outname ${RESDIR}/theta
 works "fst index" fst index ${P1} ${P2} -sfs ${RESDIR}/flat2d.sfs -fstout ${RESDIR}/fst
 
 #-r with a stop far after the last site must not allocate for all of it
-${REALSFS} ${P1} -r 1:1-300000000 -maxiter 1 > /dev/null 2> ${RESDIR}/err.txt
+${REALSFS} ${P1} -r 1:1-300000000 -m 1 -maxiter 1 > /dev/null 2> ${RESDIR}/err.txt
 cat ${RESDIR}/err.txt >> ${LOG}
 mb=$(grep "will require atleast" ${RESDIR}/err.txt | sed 's/.*atleast: \([0-9.]*\) megabyte.*/\1/')
 if [[ -z "${mb}" ]] || awk -v mb=${mb} 'BEGIN{exit !(mb>10)}'; then

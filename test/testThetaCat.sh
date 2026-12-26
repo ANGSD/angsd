@@ -52,7 +52,7 @@ done > ${RESDIR}/bam.filelist
 head -1 ${RESDIR}/bam.filelist > ${RESDIR}/one.filelist
 
 ${ANGSD} -bam ${RESDIR}/bam.filelist -anc ${TDIR}/ref.fa -doSaf 1 -GL 1 -out ${RESDIR}/all >> ${LOG} 2>&1
-${REALSFS} ${RESDIR}/all.saf.idx > ${RESDIR}/all.sfs 2>> ${LOG}
+${REALSFS} ${RESDIR}/all.saf.idx -m 1 > ${RESDIR}/all.sfs 2>> ${LOG}
 ${REALSFS} saf2theta ${RESDIR}/all.saf.idx -sfs ${RESDIR}/all.sfs -outname ${RESDIR}/all >> ${LOG} 2>&1
 for c in 1 2 3; do
 	${REALSFS} saf2theta ${RESDIR}/all.saf.idx -sfs ${RESDIR}/all.sfs -r ${c} -outname ${RESDIR}/c${c} >> ${LOG} 2>&1
@@ -91,7 +91,7 @@ fi
 
 #a different nChr (one sample)
 ${ANGSD} -bam ${RESDIR}/one.filelist -anc ${TDIR}/ref.fa -doSaf 1 -GL 1 -out ${RESDIR}/one >> ${LOG} 2>&1
-${REALSFS} ${RESDIR}/one.saf.idx > ${RESDIR}/one.sfs 2>> ${LOG}
+${REALSFS} ${RESDIR}/one.saf.idx -m 1 > ${RESDIR}/one.sfs 2>> ${LOG}
 ${REALSFS} saf2theta ${RESDIR}/one.saf.idx -sfs ${RESDIR}/one.sfs -r 3 -outname ${RESDIR}/one >> ${LOG} 2>&1
 if [[ ! -s ${RESDIR}/one.thetas.idx ]]; then
 	problem "could not make the thetas file with one sample"
