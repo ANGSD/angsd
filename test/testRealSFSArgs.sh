@@ -112,7 +112,7 @@ fails "-r with a chromosome not in the saf" "Problem finding chromosome: '9'" ${
 fails "-win without -step" "Both -win and -step must be supplied" fst stats2 ${RESDIR}/fst.fst.idx -win 100
 fails "-r with a region without sites" "No sites to use" ${P1} -r 1:100-200
 fails "-sites without sites in the saf" "No sites to use" ${P1} -sites ${RESDIR}/sites9.txt
-fails "winsfs, which is removed" "has been removed" winsfs ${P1}
+fails "winsfs, which is removed" "use 'realSFS -em window'" winsfs ${P1}
 fails "saf2theta without -outname" "Must supply -outname" saf2theta ${P1} -sfs ${RESDIR}/flat.sfs
 fails "saf2theta with two saf files" "Must supply one, and only one saf.idx file" saf2theta ${P1} ${P2} -sfs ${RESDIR}/flat.sfs -outname ${RESDIR}/bad
 fails "saf2theta without -sfs" "Must supply one, and only one -sfs" saf2theta ${P1} -outname ${RESDIR}/bad

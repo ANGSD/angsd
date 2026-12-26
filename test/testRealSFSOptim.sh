@@ -8,8 +8,10 @@
 #  - overflow the stack for -m 0 with a large sfs (101^3 values)
 #  - on ctrl+c write an sfs from part of the sites with exit 0. Now the sfs of
 #    the last whole EM iteration is written and it exits with 1
-# And the options of window EM: errors for bad -em, -m, -nblocks, -winblocks
-# and -maxiter
+# And window EM (-em window): the same sites in the blocks, 2d, -fold,
+# -bootstrap, the same result for the same -seed and any -P, close to the
+# accelerated EM, ctrl+c, and errors for bad -em, -m, -nblocks, -winblocks and
+# -maxiter
 # The saf files are made with text2saf.
 #
 # ./testRealSFSOptim.sh angsd
@@ -82,6 +84,16 @@ fi
 if ! cmp -s <(${REALSFS} ${A} -em em -seed 3 2>/dev/null) <(${REALSFS} ${A} -emaccl 0 -seed 3 2>/dev/null); then
 	problem "-em em and -emaccl 0 gave different sfs"
 fi
+check "-em window" "30 " ${A} -em window -seed 3
+if ! cmp -s <(${REALSFS} ${A} -em window -seed 3 2>/dev/null) <(${REALSFS} ${A} -m 2 -seed 3 2>/dev/null); then
+	problem "-m 2 and -em window gave different sfs"
+fi
+check "-em window -nblocks 1" "30 " ${A} -em window -nblocks 1 -seed 3
+check "-em window -nSites 10" "10 10 10 " ${A} -em window -nSites 10 -seed 3
+check "-em window 2d" "27 " ${A} ${B} -em window -nblocks 4 -seed 3
+check "-em window 2d -fold 1" "27 " ${A} ${B} -em window -fold 1 -seed 3
+check "-em window -bootstrap 2" "30 30 " ${A} -em window -bootstrap 2 -seed 3
+check "-em window -bootstrap 2 -resample_chr 1" "27 27 " ${A} ${B} -em window -bootstrap 2 -resample_chr 1 -seed 3
 for a in "-em foo" "-m 3" "-m -1" "-m x" "-m 1x" "-emaccl 3" "-em window -nblocks 0" "-em window -nblocks 65536" "-em window -nblocks 10 -winblocks 11" "-em window -winblocks 0" "-em window -maxiter 0"; do
 	${REALSFS} ${A} ${a} > /dev/null 2>> ${LOG}
 	e=$?
@@ -121,11 +133,31 @@ for m in 0 1; do
 	fi
 done
 
-#ctrl+c during the EM: the sfs of the last whole iteration, its likelihood, and exit 1
+#window EM: the same sfs for the same seed with any -P (also 2d, -fold 1 and -bootstrap), and
+#close to the accelerated EM
 seq 1 20000 | awk '{srand($1); k=int(rand()*21); printf "1\t%s", $1; for(i=0;i<=20;i++) printf "\t%s", (i==k)?0:-2; print ""}' > ${RESDIR}/long.txt
 mksaf long 20
-for m in 0 1; do
-	${REALSFS} ${RESDIR}/long.saf.idx -m ${m} -tole 0 -maxiter 100000000 -P 1 > ${RESDIR}/int.sfs 2> ${RESDIR}/err.txt &
+L=${RESDIR}/long.saf.idx
+seq 1 20000 | awk '{srand($1+7); k=int(rand()*11); printf "1\t%s", $1; for(i=0;i<=10;i++) printf "\t%s", (i==k)?0:-2; print ""}' > ${RESDIR}/long2.txt
+mksaf long2 10
+L2=${RESDIR}/long2.saf.idx
+for a in "${L}" "${L} ${L2}" "${L} ${L2} -fold 1" "${L} -bootstrap 2"; do
+	${REALSFS} ${a} -em window -seed 5 -P 3 > ${RESDIR}/w1.sfs 2>> ${LOG}
+	${REALSFS} ${a} -em window -seed 5 -P 1 > ${RESDIR}/w2.sfs 2>> ${LOG}
+	if ! cmp -s ${RESDIR}/w1.sfs ${RESDIR}/w2.sfs; then
+		problem "-em window -seed 5 gave different sfs with -P 3 and -P 1 for '${a}'"
+	fi
+done
+${REALSFS} ${L} -em window -seed 5 > ${RESDIR}/w1.sfs 2>> ${LOG}
+${REALSFS} ${L} -m 1 -seed 5 -maxiter 1000 > ${RESDIR}/accl.sfs 2>> ${LOG}
+d=$(paste <(tr ' ' '\n' < ${RESDIR}/w1.sfs) <(tr ' ' '\n' < ${RESDIR}/accl.sfs) | awk 'NF==2{d+=($1>$2?$1-$2:$2-$1); s+=$2} END{printf "%d", (50*d/s>2)}')
+if [[ "${d}" != "0" ]]; then
+	problem "-em window differs from the accelerated EM in more than 2% of the sites"
+fi
+
+#ctrl+c during the EM: the sfs of the last whole iteration, its likelihood, and exit 1
+for m in "-m 0" "-m 1" "-em window"; do
+	${REALSFS} ${RESDIR}/long.saf.idx ${m} -tole 0 -maxiter 100000000 -P 1 > ${RESDIR}/int.sfs 2> ${RESDIR}/err.txt &
 	pid=$!
 	sleep 2
 	kill -INT ${pid}
@@ -133,16 +165,20 @@ for m in 0 1; do
 	e=$?
 	cat ${RESDIR}/err.txt >> ${LOG}
 	if [[ ${e} -ne 1 ]]; then
-		problem "ctrl+c with -m ${m} exited with ${e}, not 1"
+		problem "ctrl+c with ${m} exited with ${e}, not 1"
 	fi
 	n=$(awk '{s=0; for(i=1;i<=NF;i++) s+=$i; printf "%.0f ", s}' ${RESDIR}/int.sfs)
 	if [[ "${n}" != "20000 " ]]; then
-		problem "ctrl+c with -m ${m} wrote sfs with '${n}' sites, not one with 20000"
+		problem "ctrl+c with ${m} wrote sfs with '${n}' sites, not one with 20000"
 	fi
-	lik=$(grep "Interrupted: the sfs is from EM iteration" ${RESDIR}/err.txt | sed 's/.*(likelihood \([-0-9.]*\)).*/\1/')
+	#window EM gives the log likelihood of the epoch, the sum over the blocks each with its own sfs (as winsfs)
+	if [[ "${m}" == -em* ]]; then
+		continue
+	fi
+	lik=$(grep "Interrupted: the sfs is from" ${RESDIR}/err.txt | sed 's/.*(likelihood \([-0-9.]*\)).*/\1/')
 	startlik=$(${REALSFS} ${RESDIR}/long.saf.idx -sfs ${RESDIR}/int.sfs -m 1 -maxiter 0 -P 1 2>&1 > /dev/null | grep "^startlik=" | cut -d= -f2)
 	if [[ -z "${lik}" || "${lik}" != "${startlik}" ]]; then
-		problem "ctrl+c with -m ${m} gave likelihood '${lik}', but the written sfs has '${startlik}'"
+		problem "ctrl+c with ${m} gave likelihood '${lik}', but the written sfs has '${startlik}'"
 	fi
 done
 
