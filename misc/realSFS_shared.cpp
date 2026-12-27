@@ -38,6 +38,12 @@ int set_intersect_pos(std::vector<persaf *> &saf,char *chooseChr,int start,int s
     return 0;
   }
   if(chooseChr==NULL){
+    //a saf file without chromosomes (0 sites) has no data, this is also the end of the data
+    if(saf[0]->mm.empty()){
+      for(int i=0;i<saf.size();i++)
+	saf[i]->dontRead =1;
+      return -3;
+    }
     //when we are done, a pop can still be set to a chromosome we skipped (no -sites on it), don't read it
     if(it_outer==saf[0]->mm.end()){//if we are done
       for(int i=0;i<saf.size();i++)

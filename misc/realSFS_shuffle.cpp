@@ -27,7 +27,7 @@ extern int howOften;
 
 static void shuffle_usage()
 {
-  fprintf(stderr,"\t-> realSFS shuffle pop1.saf.idx [pop2.saf.idx [pop3.saf.idx]] -outname X [options]\n");
+  fprintf(stderr,"\t-> realSFS shuffle pop1.saf.idx [pop2.saf.idx ...] -outname X [options]\n");
   fprintf(stderr,"\t-> Puts the sites in -nblocks blocks at random, as window EM (-em window) does, with the same\n");
   fprintf(stderr,"\t-> -seed the blocks hold the same sites. Only the sites in all populations are used\n");
   fprintf(stderr,"\t-> Every block of every population is a saf file with the sites in their order, with their\n");

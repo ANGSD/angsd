@@ -942,6 +942,8 @@ int saf2theta(int argc,char**argv){
 
   while(1) {
     int ret=readdata(arg->saf,gls,arg->nSites,arg->chooseChr,arg->start,arg->stop,posiToPrint,&curChr,arg->fl,0,0);//read nsites from data
+    if(ret==-3&&gls[0]->x==0&&curChr==NULL&&arg->chooseChr==NULL)//no chromosomes (a saf file with 0 sites)
+      break;
     if(arg->chooseChr!=NULL){
       if(curChr==NULL)
 	curChr=strdup(arg->chooseChr);

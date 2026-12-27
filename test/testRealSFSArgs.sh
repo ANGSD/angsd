@@ -9,6 +9,7 @@
 #    far fewer sites
 #  - call dirname twice on the saf name for print -oldout, which glibc changes,
 #    so shared.pos.gz was written in the directory above the saf
+#  - hang for a saf file with 0 sites (print, the sfs) or segfault (saf2theta, dadi)
 # The saf files are made with text2saf.
 #
 # ./testRealSFSArgs.sh angsd
@@ -122,5 +123,33 @@ fails "fst index without -sfs" "2dsfs priors instead of:0" fst index ${P1} ${P2}
 fails "fst index with one saf" "at least 2 populations" fst index ${P1} -sfs ${RESDIR}/flat.sfs -fstout ${RESDIR}/bad
 fails "print_header with two saf files" "only implemented for single SAF" print_header ${P1} ${P2}
 fails "bins without saf files" "No saf.idx files" bins -fold 1
+
+#a saf file with 0 sites (no chromosomes) must not hang or crash: no sites to use, or no output
+: > ${RESDIR}/empty.txt
+${REALSFS} text2saf ${RESDIR}/empty.txt -outnames ${RESDIR}/sub/empty -nchr 4 -isbanded 0 >> ${LOG} 2>&1
+E=${RESDIR}/sub/empty.saf.idx
+printf ">1\nACGT\n" > ${RESDIR}/ref.fa
+empty(){
+	local what=$1 want=$2
+	shift 2
+	timeout 60 ${REALSFS} $@ > ${RESDIR}/out.txt 2> ${RESDIR}/err.txt
+	local e=$?
+	cat ${RESDIR}/err.txt >> ${LOG}
+	if [[ ${e} -ne ${want} ]]; then
+		problem "${what} of a saf with 0 sites exited with ${e}, not ${want} (124 is a hang)"
+	elif [[ ${want} -eq 1 ]] && ! grep -q "No sites to use" ${RESDIR}/err.txt; then
+		problem "${what} of a saf with 0 sites doesn't say 'No sites to use'"
+	elif [[ -s ${RESDIR}/out.txt ]]; then
+		problem "${what} of a saf with 0 sites writes output"
+	fi
+}
+empty "the sfs" 1 ${E} -m 1
+empty "window EM" 1 ${E} -em window
+empty "the 2d sfs" 1 ${E} ${P1}
+empty "the 2d sfs (second population)" 1 ${P1} ${E}
+empty "saf2theta" 1 saf2theta ${E} -sfs ${RESDIR}/flat.sfs -outname ${RESDIR}/bad
+empty "shuffle" 1 shuffle ${E} -outname ${RESDIR}/bad
+empty "print" 0 print ${E}
+empty "dadi" 0 dadi ${E} -sfs ${RESDIR}/flat.sfs -ref ${RESDIR}/ref.fa -anc ${RESDIR}/ref.fa
 
 exit ${RVAL}

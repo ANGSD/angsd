@@ -158,6 +158,8 @@ int main_dadi(int argc, char** argv){
   while(1) {
     static char *curChr=NULL;
     int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,posiToPrint,&curChr,arg->fl,1,0);//read nsites from data
+    if(ret==-3&&gls[0]->x==0&&curChr==NULL&&arg->chooseChr==NULL)//no chromosomes (a saf file with 0 sites)
+      break;
     //    int b=0;  
 
     char *thisChr=arg->chooseChr?arg->chooseChr:curChr;
