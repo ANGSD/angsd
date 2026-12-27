@@ -194,6 +194,13 @@ if [ ! $? -eq 0  ]   ;then
     RVAL=1
 fi
 
+echo "Testing realSFS shuffle"
+time ./testRealSFSShuffle.sh $WDIR/angsd
+if [ ! $? -eq 0  ]   ;then
+    echo "Problem with realSFS shuffle exit code: $?"
+    RVAL=1
+fi
+
 echo "Testing the realSFS sfs estimation"
 time ./testRealSFSOptim.sh $WDIR/angsd
 if [ ! $? -eq 0  ]   ;then

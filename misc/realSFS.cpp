@@ -35,6 +35,7 @@
 #include "safcat.h"
 #include "realSFS_optim.h"
 #include "realSFS_dadi.h"
+#include "realSFS_shuffle.h"
 #include "saf_convert.h"
 int SIG_COND =1;
 int howOften =5e6;//how often should we print out (just to make sure something is happening)
@@ -1139,6 +1140,7 @@ int main(int argc,char **argv)
     fprintf(stderr, "\tprint\t\t\t(print SAF in various formats)\n");
     fprintf(stderr, "\tprint_header\t\t(print SAF index information)\n");
     fprintf(stderr, "\tsaf2theta\t\t(create inputs for theta calculation in bands)\n");
+    fprintf(stderr, "\tshuffle\t\t\t(put the sites in -nblocks blocks at random, as -em window)\n");
     fprintf(stderr, "\ttext2saf\t\t(convert text saffile to binary safv4 file)\n");
     fprintf(stderr, "Examples:\n");
     fprintf(stderr,"\t#one-dimensional SFS\n");
@@ -1185,6 +1187,10 @@ int main(int argc,char **argv)
   else if(!strcasecmp(*argv,"dadi"))
   {
     main_dadi<float>(--argc,++argv);
+  }
+  else if(!strcasecmp(*argv,"shuffle"))
+  {
+    main_shuffle(--argc,++argv);
   }
   else if(!strcasecmp(*argv,"saf2theta"))
   {
