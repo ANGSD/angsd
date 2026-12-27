@@ -3,9 +3,18 @@
 //they are read) goes in block site_block(seed,g,nblocks). So with the same -seed the blocks hold the
 //same sites as the blocks window EM makes in memory.
 //The sites are read in pieces, so the memory is bounded by -maxmem.
+//Every block of every population is a saf file (safv4) with the sites in the order they are read, so
+//with their chromosomes and positions: an ordinary sorted saf file with a part of the sites. The
+//blocks are written by -P threads, thread t writes the blocks b with b%P==t. Each file has a
+//buffer: the data is put in bgzf blocks with bgzf_compress, and they are appended to the file when
+//the buffer is full, so only one file is open at a time. Every chromosome starts in a new bgzf block
+//(as angsd writes saf files) and the bgzf EOF block is written last, so a file of a run that stopped
+//has no EOF block. The lists of the blocks of each population are written last.
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <vector>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include "realSFS_args.h"
@@ -20,6 +29,8 @@ static void shuffle_usage()
   fprintf(stderr,"\t-> realSFS shuffle pop1.saf.idx [pop2.saf.idx [pop3.saf.idx]] -outname X [options]\n");
   fprintf(stderr,"\t-> Puts the sites in -nblocks blocks at random, as window EM (-em window) does, with the same\n");
   fprintf(stderr,"\t-> -seed the blocks hold the same sites. Only the sites in all populations are used\n");
+  fprintf(stderr,"\t-> Every block of every population is a saf file with the sites in their order, with their\n");
+  fprintf(stderr,"\t-> chromosomes and positions: X.pop0.block000.saf.idx etc., listed in X.pop0.list etc.\n");
   fprintf(stderr,"\t-> Options:\n");
   fprintf(stderr,"\t   -outname X\tthe output (required), directories in it that don't exist are made\n");
   fprintf(stderr,"\t   -nblocks 500\tnumber of blocks (1 to 65535)\n");
@@ -97,6 +108,108 @@ static void check_disk(std::vector<persaf *> &saf,args *arg)
   free(dir);
 }
 
+//a .saf.gz or .saf.pos.gz of a block
+struct bgzf_buf{
+  char *fname;
+  unsigned char *raw;//the data of the next bgzf block
+  size_t rawLen;
+  unsigned char *comp;//bgzf blocks that are not written yet
+  size_t compLen;
+  size_t compCap;
+  int64_t written;//bytes in the file
+};
+
+static void buf_init(bgzf_buf &b,const char *fname,size_t compCap)
+{
+  b.fname = strdup(fname);
+  b.raw = new unsigned char[BGZF_BLOCK_SIZE];
+  b.rawLen = 0;
+  b.comp = new unsigned char[compCap];
+  b.compLen = 0;
+  b.compCap = compCap;
+  b.written = 0;
+  FILE *fp = fopen(fname,"wb");//a new empty file
+  if(fp==NULL){
+    fprintf(stderr,"\t-> Problem opening \'%s\' for writing: %s\n",fname,strerror(errno));
+    exit(1);
+  }
+  fclose(fp);
+}
+
+static void buf_destroy(bgzf_buf &b)
+{
+  free(b.fname);
+  delete [] b.raw;
+  delete [] b.comp;
+}
+
+//append the bgzf blocks in the buffer to the file
+static void buf_write(bgzf_buf &b)
+{
+  if(b.compLen==0)
+    return;
+  FILE *fp = fopen(b.fname,"ab");
+  if(fp==NULL||fwrite(b.comp,1,b.compLen,fp)!=b.compLen||fclose(fp)!=0){
+    fprintf(stderr,"\t-> Problem writing \'%s\': %s\n",b.fname,strerror(errno));
+    exit(1);
+  }
+  b.written += b.compLen;
+  b.compLen = 0;
+}
+
+//make a bgzf block of the data in raw, with len 0 it is the EOF block
+static void buf_compress(bgzf_buf &b,int eof=0)
+{
+  if(b.rawLen==0&&!eof)
+    return;
+  if(b.compCap-b.compLen<BGZF_MAX_BLOCK_SIZE)
+    buf_write(b);
+  size_t dlen = BGZF_MAX_BLOCK_SIZE;
+  if(bgzf_compress(b.comp+b.compLen,&dlen,b.raw,b.rawLen,-1)!=0){
+    fprintf(stderr,"\t-> Problem compressing the data of \'%s\'\n",b.fname);
+    exit(1);
+  }
+  b.compLen += dlen;
+  b.rawLen = 0;
+}
+
+static void buf_put(bgzf_buf &b,const void *data,size_t len)
+{
+  const unsigned char *d = (const unsigned char *)data;
+  while(len>0){
+    size_t n = std::min(len,(size_t)BGZF_BLOCK_SIZE-b.rawLen);
+    memcpy(b.raw+b.rawLen,d,n);
+    b.rawLen += n;
+    d += n;
+    len -= n;
+    if(b.rawLen==BGZF_BLOCK_SIZE)
+      buf_compress(b);
+  }
+}
+
+//the virtual offset of the next data, after a bgzf block ends
+static int64_t buf_tell(bgzf_buf &b)
+{
+  return (b.written+b.compLen)<<16;
+}
+
+//a chromosome in the .saf.idx of a block
+struct idx_entry{
+  char *chr;
+  size_t nSites;
+  size_t sumBand;
+  int64_t pos;
+  int64_t saf;
+};
+
+//a block of a population
+struct block_out{
+  bgzf_buf saf;
+  bgzf_buf pos;
+  std::vector<idx_entry> idx;//the last one is the chromosome that is written, if open
+  int open;
+};
+
 //How the memory of -maxmem is used: the blocks have buffers for their output, and the sites are read
 //in pieces of at most nPiece sites
 struct shuffle_mem{
@@ -117,6 +230,19 @@ static double row_bytes(persaf *pp,const datum &d,size_t n)
   //the values and the band of a site, 10% more as the bands differ along a chromosome. And its
   //pointer in Matrix::mat and position in posiG
   return n*(1.1*(band+2)*sizeof(float)+sizeof(float*)+sizeof(int));
+}
+
+//the reader holds the positions (an int) and a keep flag (a char) of all sites of the chromosome
+//that is read in each population, and with more populations or -sites a flag for each position
+static double chr_bytes(std::vector<persaf *> &saf,args *arg,const char *chr)
+{
+  double ret = 0;
+  for(size_t i=0;i<saf.size();i++){
+    myMap::iterator it = saf[i]->mm.find((char*)chr);
+    if(it!=saf[i]->mm.end())
+      ret += it->second.nSites*(sizeof(int)+sizeof(char))*(i==0&&(saf.size()>1||arg->fl)?1.2:1.0);
+  }
+  return ret;
 }
 
 static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMem)
@@ -150,6 +276,7 @@ static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMe
   //each chromosome in budget
   size_t nPiece = calc_nsites(saf,arg);
   double widest = 0;//bytes of the site of the chromosome with the widest bands
+  double mostChr = 0;//the most of chr_bytes
   for(myMap::iterator it=saf[0]->mm.begin();it!=saf[0]->mm.end();++it){
     if(arg->chooseChr&&strcmp(arg->chooseChr,it->first)!=0)
       continue;
@@ -164,25 +291,32 @@ static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMe
       bytes += row_bytes(saf[i],it2->second,1);
     }
     bytes += perSite;
-    if(inAll)
-      widest = std::max(widest,bytes);
-    if(!inAll||it->second.nSites*bytes<=budget)
+    if(!inAll)
       continue;
-    size_t n = budget>0?(size_t)(budget/bytes):0;
+    double cb = chr_bytes(saf,arg,it->first);
+    widest = std::max(widest,bytes);
+    mostChr = std::max(mostChr,cb);
+    if(it->second.nSites*bytes+cb<=budget)
+      continue;
+    size_t n = budget-cb>0?(size_t)((budget-cb)/bytes):0;
     if(n<nPiece)
       nPiece = n;
   }
   if(nPiece<minPiece&&nPiece<calc_nsites(saf,arg)){
-    double need = (m.writeBytes+saf.size()*(double)longest*sizeof(float)+minPiece*widest)*4/3;
+    //a quarter of what is left after the buffers is for the chunks
+    double need = m.writeBytes+(minPiece*widest+mostChr)*4/3;
     fprintf(stderr,"\t-> -maxmem %g GB is too little for %d blocks of %lu population(s), it must be at least about %.3f GB (the buffers of the blocks and pieces of %lu sites). Use a larger -maxmem or fewer -nblocks\n",maxMem,arg->nBlocks,saf.size(),need/1073741824.0,minPiece);
     exit(1);
   }
   m.nPiece = nPiece>0?nPiece:1;
-  //the memory of a piece of nPiece sites of the chromosome with the widest bands
+  m.nPiece = std::min(m.nPiece,(size_t)UINT_MAX);//the order of the sites of a piece is unsigned
+  //the memory of a piece of nPiece sites of the chromosome that needs the most
   m.readBytes = fixed;
   double most = 0;
   for(myMap::iterator it=saf[0]->mm.begin();it!=saf[0]->mm.end();++it){
-    double bytes = perSite*std::min(m.nPiece,(size_t)it->second.nSites);
+    if(arg->chooseChr&&strcmp(arg->chooseChr,it->first)!=0)
+      continue;
+    double bytes = perSite*std::min(m.nPiece,(size_t)it->second.nSites)+chr_bytes(saf,arg,it->first);
     for(size_t i=0;i<saf.size();i++){
       myMap::iterator it2 = saf[i]->mm.find(it->first);
       if(it2!=saf[i]->mm.end())
@@ -192,6 +326,170 @@ static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMe
   }
   m.readBytes += most;
   return m;
+}
+
+//the file of block b of population i
+static char *block_name(const char *outname,int i,int b,int digits,const char *ext)
+{
+  size_t len = strlen(outname)+strlen(ext)+64;
+  char *ret = (char*)malloc(len);
+  snprintf(ret,len,"%s.pop%d.block%0*d%s",outname,i,digits,b,ext);
+  return ret;
+}
+
+//the end of the chromosome of a block: its last bgzf block ends here
+static void block_close_chr(block_out &o)
+{
+  if(!o.open)
+    return;
+  buf_compress(o.saf);
+  buf_compress(o.pos);
+  o.open = 0;
+}
+
+//a piece of sites (of chromosome chr) for the threads, sites order[start[b]..start[b+1]) are of
+//block b
+struct piece{
+  std::vector<persaf *> *saf;
+  std::vector<Matrix<float> *> *gls;
+  std::vector<block_out> *out;//block b of population i is out[b*nPop+i]
+  char *chr;
+  int newChr;//the chromosome of this piece is not the one of the last piece
+  unsigned *order;
+  size_t *start;
+  int nBlocks;
+  int nThreads;
+};
+
+struct piece_thread{
+  piece *p;
+  int t;
+};
+
+static void *write_piece(void *arg)
+{
+  piece_thread *pt = (piece_thread *)arg;
+  piece &p = *pt->p;
+  size_t nPop = p.saf->size();
+  extern int **posiG;
+  for(int b=pt->t;b<p.nBlocks;b+=p.nThreads){
+    for(size_t i=0;i<nPop;i++){
+      block_out &o = (*p.out)[b*nPop+i];
+      if(p.newChr)
+        block_close_chr(o);
+      if(p.start[b]==p.start[b+1])
+        continue;
+      if(!o.open){
+        idx_entry e;
+        e.chr = p.chr;
+        e.nSites = e.sumBand = 0;
+        e.pos = buf_tell(o.pos);
+        e.saf = buf_tell(o.saf);
+        o.idx.push_back(e);
+        o.open = 1;
+      }
+      idx_entry &e = o.idx.back();
+      Matrix<float> *m = (*p.gls)[i];
+      for(size_t k=p.start[b];k<p.start[b+1];k++){
+        size_t s = p.order[k];
+        float *row = m->mat[s];
+        int band[2] = {(int)row[0],(int)row[1]};
+        buf_put(o.saf,band,sizeof(band));
+        buf_put(o.saf,row+2,band[1]*sizeof(float));
+        buf_put(o.pos,&posiG[i][s],sizeof(int));
+        e.sumBand += band[1];
+      }
+      e.nSites += p.start[b+1]-p.start[b];
+    }
+  }
+  return NULL;
+}
+
+static void run_threads(piece &p)
+{
+  std::vector<pthread_t> th(p.nThreads);
+  std::vector<piece_thread> pt(p.nThreads);
+  for(int t=0;t<p.nThreads;t++){
+    pt[t].p = &p;
+    pt[t].t = t;
+    if(pthread_create(&th[t],NULL,write_piece,&pt[t])!=0){
+      fprintf(stderr,"\t-> Problem starting a thread\n");
+      exit(1);
+    }
+  }
+  for(int t=0;t<p.nThreads;t++)
+    pthread_join(th[t],NULL);
+}
+
+//the end of all blocks: the EOF blocks, the .saf.idx files and the lists
+static void finish_blocks(std::vector<block_out> &out,std::vector<persaf *> &saf,args *arg,int digits)
+{
+  size_t nPop = saf.size();
+  for(int b=0;b<arg->nBlocks;b++)
+    for(size_t i=0;i<nPop;i++){
+      block_out &o = out[b*nPop+i];
+      block_close_chr(o);
+      buf_compress(o.saf,1);
+      buf_compress(o.pos,1);
+      buf_write(o.saf);
+      buf_write(o.pos);
+      char *fname = block_name(arg->outname,i,b,digits,".saf.idx");
+      FILE *fp = fopen(fname,"wb");
+      if(fp==NULL){
+        fprintf(stderr,"\t-> Problem opening \'%s\' for writing: %s\n",fname,strerror(errno));
+        exit(1);
+      }
+      char magic[8] = "safv4";
+      fwrite(magic,1,8,fp);
+      size_t nChr = saf[i]->nChr;
+      fwrite(&nChr,sizeof(size_t),1,fp);
+      for(size_t c=0;c<o.idx.size();c++){
+        idx_entry &e = o.idx[c];
+        size_t clen = strlen(e.chr);
+        fwrite(&clen,sizeof(size_t),1,fp);
+        fwrite(e.chr,1,clen,fp);
+        fwrite(&e.nSites,sizeof(size_t),1,fp);
+        fwrite(&e.sumBand,sizeof(size_t),1,fp);
+        fwrite(&e.pos,sizeof(int64_t),1,fp);
+        fwrite(&e.saf,sizeof(int64_t),1,fp);
+      }
+      if(fclose(fp)!=0){
+        fprintf(stderr,"\t-> Problem writing \'%s\': %s\n",fname,strerror(errno));
+        exit(1);
+      }
+      free(fname);
+    }
+  //the lists, with how the blocks were made in the first line
+  for(size_t i=0;i<nPop;i++){
+    size_t len = strlen(arg->outname)+64;
+    char *fname = (char*)malloc(len);
+    snprintf(fname,len,"%s.pop%lu.list",arg->outname,i);
+    FILE *fp = fopen(fname,"w");
+    if(fp==NULL){
+      fprintf(stderr,"\t-> Problem opening \'%s\' for writing: %s\n",fname,strerror(errno));
+      exit(1);
+    }
+    fprintf(fp,"# realSFS shuffle -nblocks %d -seed %ld",arg->nBlocks,arg->seed);
+    if(arg->chooseChr){
+      fprintf(fp," -r %s",arg->chooseChr);
+      if(arg->start!=-1||arg->stop!=-1)
+        fprintf(fp,":%d-%d",arg->start+1,arg->stop);
+    }
+    if(arg->fl)
+      fprintf(fp," -sites (given)");
+    fprintf(fp,": population %lu of %lu, %s\n",i,nPop,saf[i]->fname);
+    for(int b=0;b<arg->nBlocks;b++){
+      char *name = block_name(arg->outname,i,b,digits,".saf.idx");
+      fprintf(fp,"%s\n",name);
+      free(name);
+    }
+    if(fclose(fp)!=0){
+      fprintf(stderr,"\t-> Problem writing \'%s\': %s\n",fname,strerror(errno));
+      exit(1);
+    }
+    fprintf(stderr,"\t-> The blocks of population %lu are listed in %s\n",i,fname);
+    free(fname);
+  }
 }
 
 int main_shuffle(int argc,char **argv)
@@ -264,12 +562,45 @@ int main_shuffle(int argc,char **argv)
     gls.back()->chunkLen = mem.chunkLen;
   }
   setGloc(saf,mem.nPiece);
+  //the files of the blocks, each starts with the magic in its own bgzf block
+  int digits = 3;
+  for(int b=arg->nBlocks-1;b>=1000;b/=10)
+    digits++;
+  size_t nPop = saf.size();
+  std::vector<block_out> out(arg->nBlocks*nPop);
+  for(int b=0;b<arg->nBlocks;b++)
+    for(size_t i=0;i<nPop;i++){
+      block_out &o = out[b*nPop+i];
+      char *fname = block_name(arg->outname,i,b,digits,".saf.gz");
+      buf_init(o.saf,fname,mem.cSaf);
+      free(fname);
+      fname = block_name(arg->outname,i,b,digits,".saf.pos.gz");
+      buf_init(o.pos,fname,mem.cPos);
+      free(fname);
+      o.open = 0;
+      char magic[8] = "safv4";
+      buf_put(o.saf,magic,8);
+      buf_put(o.pos,magic,8);
+      buf_compress(o.saf);
+      buf_compress(o.pos);
+    }
+
   unsigned short *blk = new unsigned short[mem.nPiece];
+  unsigned *order = new unsigned[mem.nPiece];
+  std::vector<size_t> start(arg->nBlocks+1);
   std::vector<size_t> nSites(arg->nBlocks,0);
+  piece p;
+  p.saf = &saf;
+  p.gls = &gls;
+  p.out = &out;
+  p.chr = NULL;
+  p.order = order;
+  p.nBlocks = arg->nBlocks;
+  p.nThreads = std::max(1,std::min(arg->nThreads,arg->nBlocks));
   size_t g = 0;//the number of the next site, over all pieces
+  char *curChr = NULL;//set by readdata when it starts a chromosome
   //every piece is in one chromosome: it is the sites of one call of readdata
   while(1){
-    char *curChr = NULL;
     int ret = readdata(saf,gls,mem.nPiece,arg->chooseChr,arg->start,arg->stop,NULL,&curChr,arg->fl,0,0);
     size_t n = gls[0]->x;
     if(n==0){
@@ -277,24 +608,51 @@ int main_shuffle(int argc,char **argv)
         break;
       continue;
     }
+    //the sites of each block, in the order they are read (a counting sort)
+    std::fill(start.begin(),start.end(),0);
     for(size_t s=0;s<n;s++){
       blk[s] = site_block(seed,g+s,arg->nBlocks);
+      start[blk[s]+1]++;
       nSites[blk[s]]++;
     }
+    for(int b=0;b<arg->nBlocks;b++)
+      start[b+1] += start[b];
+    std::vector<size_t> at(start.begin(),start.end()-1);
+    for(size_t s=0;s<n;s++)
+      order[at[blk[s]]++] = s;
+    char *chr = arg->chooseChr?arg->chooseChr:curChr;
+    p.newChr = p.chr!=NULL&&strcmp(p.chr,chr)!=0;
+    p.chr = chr;
+    p.start = start.data();
+    run_threads(p);
     g += n;
     for(size_t i=0;i<gls.size();i++)
       gls[i]->x = 0;
   }
   fprintf(stderr,"\n");
+  if(g==0){
+    fprintf(stderr,"\t-> No sites to use, will exit\n");
+    exit(1);
+  }
+  //realSFS can't read a saf file without sites (it hangs), so no block may be empty
+  for(int b=0;b<arg->nBlocks;b++)
+    if(nSites[b]==0){
+      fprintf(stderr,"\t-> -nblocks %d is too many for %lu sites, block %d has no sites. Use fewer -nblocks, will exit\n",arg->nBlocks,g,b);
+      exit(1);
+    }
+  finish_blocks(out,saf,arg,digits);
   size_t mn = nSites[0],mx = nSites[0];
   for(int b=0;b<arg->nBlocks;b++){
-    fprintf(stdout,"%d\t%lu\n",b,nSites[b]);
     mn = std::min(mn,nSites[b]);
     mx = std::max(mx,nSites[b]);
   }
   fprintf(stderr,"\t-> %lu sites in %d blocks, from %lu to %lu sites in a block\n",g,arg->nBlocks,mn,mx);
-
+  for(size_t k=0;k<out.size();k++){
+    buf_destroy(out[k].saf);
+    buf_destroy(out[k].pos);
+  }
   delete [] blk;
+  delete [] order;
   delGloc(saf,mem.nPiece);
   destroy(gls,mem.nPiece);
   destroy_args(arg);
