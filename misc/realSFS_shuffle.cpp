@@ -20,6 +20,7 @@
 #include "realSFS_args.h"
 #include "realSFS_shared.h"
 #include "realSFS_shuffle.h"
+#include "realSFS_optim.h"
 extern int howOften;
 #include "multisafreader.hpp"
 #include "Matrix.hpp"
@@ -31,6 +32,7 @@ static void shuffle_usage()
   fprintf(stderr,"\t-> -seed the blocks hold the same sites. Only the sites in all populations are used\n");
   fprintf(stderr,"\t-> Every block of every population is a saf file with the sites in their order, with their\n");
   fprintf(stderr,"\t-> chromosomes and positions: X.pop0.block000.saf.idx etc., listed in X.pop0.list etc.\n");
+  fprintf(stderr,"\t-> Window EM reads them one block at a time: realSFS X.pop0.list X.pop1.list -em window\n");
   fprintf(stderr,"\t-> Options:\n");
   fprintf(stderr,"\t   -outname X\tthe output (required), directories in it that don't exist are made\n");
   fprintf(stderr,"\t   -nblocks 500\tnumber of blocks (1 to 65535)\n");
@@ -661,4 +663,249 @@ int main_shuffle(int argc,char **argv)
   destroy(gls,mem.nPiece);
   destroy_args(arg);
   return 0;
+}
+
+//The first line of a list of the blocks of realSFS shuffle is
+//# realSFS shuffle -nblocks N -seed S[ -r REGION][ -sites (given)]: population i of n, INPUT
+int shuffle_list_read(const char *fname,shuffle_list &l)
+{
+  if(strchr(fname,','))
+    return 0;
+  FILE *fp = fopen(fname,"r");
+  if(fp==NULL)
+    return 0;
+  char *line = NULL;
+  size_t n = 0;
+  ssize_t len;
+  int ret = 0;
+  if(getline(&line,&n,fp)>0&&sscanf(line,"# realSFS shuffle -nblocks %d -seed %ld",&l.nBlocks,&l.seed)==2){
+    char *p = strstr(line,": population ");
+    if(p==NULL||sscanf(p,": population %d of %d",&l.pop,&l.nPop)!=2){
+      fprintf(stderr,"\t-> The first line of the list of blocks \'%s\' is broken\n",fname);
+      exit(1);
+    }
+    l.files.clear();
+    while((len=getline(&line,&n,fp))!=-1){
+      char *b = line;
+      while(*b==' '||*b=='\t')
+        b++;
+      char *e = line+len;
+      while(e>b&&(e[-1]=='\n'||e[-1]=='\r'||e[-1]==' '||e[-1]=='\t'))
+        e--;
+      *e = '\0';
+      if(*b!='\0'&&*b!='#')
+        l.files.push_back(b);
+    }
+    if((int)l.files.size()!=l.nBlocks){
+      fprintf(stderr,"\t-> The list of blocks \'%s\' has %lu blocks, not %d\n",fname,l.files.size(),l.nBlocks);
+      exit(1);
+    }
+    ret = 1;
+  }
+  free(line);
+  fclose(fp);
+  return ret;
+}
+
+//a chromosome in the .saf.idx of a block
+struct idx_chr{
+  std::string chr;
+  size_t nSites;
+  size_t sumBand;
+  int64_t saf;
+};
+
+//the chromosomes of the .saf.idx fname (from realSFS shuffle, so safv4)
+static std::vector<idx_chr> read_idx(const char *fname,size_t nChr)
+{
+  FILE *fp = fopen(fname,"rb");
+  char magic[8];
+  size_t n;
+  if(fp==NULL||fread(magic,1,8,fp)!=8||memcmp(magic,"safv4",5)!=0||fread(&n,sizeof(size_t),1,fp)!=1){
+    fprintf(stderr,"\t-> Problem reading the block \'%s\', it is not a safv4 index file\n",fname);
+    exit(1);
+  }
+  if(n!=nChr){
+    fprintf(stderr,"\t-> The block \'%s\' has nChr %lu, not %lu as block 0\n",fname,n,nChr);
+    exit(1);
+  }
+  std::vector<idx_chr> ret;
+  size_t clen;
+  while(fread(&clen,sizeof(size_t),1,fp)==1){
+    idx_chr c;
+    c.chr.resize(clen);
+    int64_t pos;
+    if(fread(&c.chr[0],1,clen,fp)!=clen||fread(&c.nSites,sizeof(size_t),1,fp)!=1||fread(&c.sumBand,sizeof(size_t),1,fp)!=1||fread(&pos,sizeof(int64_t),1,fp)!=1||fread(&c.saf,sizeof(int64_t),1,fp)!=1){
+      fprintf(stderr,"\t-> Problem reading the block \'%s\'\n",fname);
+      exit(1);
+    }
+    ret.push_back(c);
+  }
+  fclose(fp);
+  return ret;
+}
+
+struct shuffle_blocks{
+  std::vector<shuffle_list> lists;//of each population
+  int nBlocks;
+  size_t nPop;
+  int nThreads;
+  std::vector<size_t> nChr;//of each population
+  std::vector<size_t> blockSites;//sites of block b
+  std::vector<int64_t> start;//where the sites of block b of population i start in its .saf.gz: start[b*nPop+i]
+  size_t nSites;
+  //two blocks in memory: the one of the em step, and the next one, read by the thread th
+  std::vector<Matrix<float> *> slot[2];
+  int slotBlock[2];//the block in each slot, -1 for none
+  pthread_t th;
+  int running;
+  int loadBlock,loadSlot;
+};
+
+//read block b into slot s: the sites in the order of the file, as window EM puts them in a block
+//when it reads the saf files, and exp of the values (with exp_master, as main_opt)
+static void load_block(shuffle_blocks *sb,int b,int s)
+{
+  sb->slotBlock[s] = -1;
+  for(size_t i=0;i<sb->nPop;i++){
+    Matrix<float> *m = sb->slot[s][i];
+    m->x = 0;
+    m->chunkAt = 0;
+    m->chunkUsed = 0;
+    std::string fname = sb->lists[i].files[b];
+    fname.replace(fname.size()-3,3,"gz");
+    BGZF *fp = bgzf_open(fname.c_str(),"r");
+    if(fp==NULL){
+      fprintf(stderr,"\t-> Problem opening \'%s\'\n",fname.c_str());
+      exit(1);
+    }
+    if(sb->nThreads>1&&bgzf_mt(fp,sb->nThreads,256)!=0){
+      fprintf(stderr,"\t-> Problem using threads for reading \'%s\'\n",fname.c_str());
+      exit(1);
+    }
+    my_bgzf_seek(fp,sb->start[b*sb->nPop+i],SEEK_SET);
+    for(size_t k=0;k<sb->blockSites[b];k++){
+      int band[2];
+      my_bgzf_read(fp,band,sizeof(band));
+      if(band[0]<0||band[1]<=0||band[0]+band[1]>(int)sb->nChr[i]+1){
+        fprintf(stderr,"\t-> Problem with \'%s\': band start %d and length %d don't fit in the %lu values of nChr %lu, the file is broken\n",fname.c_str(),band[0],band[1],sb->nChr[i]+1,sb->nChr[i]);
+        exit(1);
+      }
+      mat_grow(m);
+      float *row = row_room(m);
+      my_bgzf_read(fp,row+2,band[1]*sizeof(float));
+      row[0] = band[0];
+      row[1] = band[1];
+      row_keep(m,band[1]);
+      m->mat[m->x++] = row;
+    }
+    bgzf_close(fp);
+  }
+  exp_master<float>(sb->slot[s],sb->blockSites[b],sb->nThreads);
+  sb->slotBlock[s] = b;
+}
+
+static void *load_thread(void *p)
+{
+  shuffle_blocks *sb = (shuffle_blocks *)p;
+  load_block(sb,sb->loadBlock,sb->loadSlot);
+  return NULL;
+}
+
+shuffle_blocks *shuffle_blocks_open(args *arg)
+{
+  shuffle_blocks *sb = new shuffle_blocks;
+  sb->nPop = arg->shuffled.size();
+  sb->nThreads = arg->nThreads;
+  for(size_t i=0;i<sb->nPop;i++){
+    shuffle_list l;
+    shuffle_list_read(arg->shuffled[i],l);
+    sb->lists.push_back(l);
+    sb->nChr.push_back(arg->saf[i]->nChr);
+  }
+  sb->nBlocks = sb->lists[0].nBlocks;
+  sb->nSites = 0;
+  //the populations must have the same chromosomes with the same sites in every block
+  for(int b=0;b<sb->nBlocks;b++){
+    std::vector<idx_chr> c0;
+    for(size_t i=0;i<sb->nPop;i++){
+      std::vector<idx_chr> c = read_idx(sb->lists[i].files[b].c_str(),sb->nChr[i]);
+      if(c.size()==0){
+        fprintf(stderr,"\t-> The block \'%s\' has no sites\n",sb->lists[i].files[b].c_str());
+        exit(1);
+      }
+      if(i==0)
+        c0 = c;
+      int same = c.size()==c0.size();
+      for(size_t k=0;same&&k<c.size();k++)
+        same = c[k].chr==c0[k].chr&&c[k].nSites==c0[k].nSites;
+      if(!same){
+        fprintf(stderr,"\t-> The blocks \'%s\' and \'%s\' don't have the same sites\n",sb->lists[0].files[b].c_str(),sb->lists[i].files[b].c_str());
+        exit(1);
+      }
+      sb->start.push_back(c[0].saf);
+    }
+    size_t n = 0;
+    for(size_t k=0;k<c0.size();k++)
+      n += c0[k].nSites;
+    sb->blockSites.push_back(n);
+    sb->nSites += n;
+  }
+  for(int s=0;s<2;s++){
+    for(size_t i=0;i<sb->nPop;i++){
+      Matrix<float> *m = alloc<float>(1,sb->nChr[i]+1);
+      m->chunks = new std::vector<float*>;
+      m->chunkLen = BLOCKCHUNKLEN;
+      sb->slot[s].push_back(m);
+    }
+    sb->slotBlock[s] = -1;
+  }
+  sb->running = 0;
+  fprintf(stderr,"\t-> Window EM from the %d blocks of realSFS shuffle (-seed %ld) in %s ...: %lu sites, one block at a time\n",sb->nBlocks,arg->seed,arg->shuffled[0],sb->nSites);
+  return sb;
+}
+
+int shuffle_blocks_n(shuffle_blocks *sb)
+{
+  return sb->nBlocks;
+}
+
+size_t shuffle_blocks_sites(shuffle_blocks *sb)
+{
+  return sb->nSites;
+}
+
+std::vector<Matrix<float> *> &shuffle_blocks_get(shuffle_blocks *sb,int b)
+{
+  if(sb->running){
+    pthread_join(sb->th,NULL);
+    sb->running = 0;
+  }
+  int s = sb->slotBlock[0]==b?0:sb->slotBlock[1]==b?1:-1;
+  if(s==-1){
+    s = 0;
+    load_block(sb,b,s);
+  }
+  //the next block in the other slot, its block was used by the em step before this one
+  int next = (b+1)%sb->nBlocks;
+  if(next!=b&&sb->slotBlock[1-s]!=next){
+    sb->loadBlock = next;
+    sb->loadSlot = 1-s;
+    if(pthread_create(&sb->th,NULL,load_thread,sb)!=0){
+      fprintf(stderr,"\t-> Problem starting a thread\n");
+      exit(1);
+    }
+    sb->running = 1;
+  }
+  return sb->slot[s];
+}
+
+void shuffle_blocks_close(shuffle_blocks *sb)
+{
+  if(sb->running)
+    pthread_join(sb->th,NULL);
+  for(int s=0;s<2;s++)
+    for(size_t i=0;i<sb->slot[s].size();i++)
+      destroy(sb->slot[s][i],sb->slot[s][i]->x);
+  delete sb;
 }

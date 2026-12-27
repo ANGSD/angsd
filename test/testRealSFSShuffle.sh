@@ -9,6 +9,8 @@
 #    and with the same -seed
 #  - list the blocks of each population in X.pop0.list etc.
 #  - make the directories of -outname
+#  - give the same sfs with window EM from the blocks (one block at a time from disk) as window EM
+#    in memory with the same -nblocks and -seed, 1D and 2D, for any -P
 #  - exit with 1 and say why for wrong options
 # The saf files are made with text2saf.
 #
@@ -187,6 +189,22 @@ if [[ ! -s ${RESDIR}/new/a/b/x.pop0.list ]]; then
 	problem "the directories of -outname ${RESDIR}/new/a/b/x are not made"
 fi
 
+#window EM from the blocks on disk gives the same sfs as window EM in memory
+for P in 1 3; do
+	${REALSFS} ${P1} ${P2} -em window -nblocks 7 -seed 5 -P ${P} > ${RESDIR}/mem2d.sfs 2>> ${LOG}
+	${REALSFS} ${O}/two.pop0.list ${O}/two.pop1.list -em window -P ${P} > ${RESDIR}/disk2d.sfs 2>> ${LOG}
+	if [[ ! -s ${RESDIR}/mem2d.sfs ]] || ! cmp -s ${RESDIR}/mem2d.sfs ${RESDIR}/disk2d.sfs; then
+		problem "window EM from the blocks of two populations gives another sfs than in memory (-P ${P})"
+	fi
+done
+for w in "" "-winblocks 3"; do
+	${REALSFS} ${P1} -em window -nblocks 7 -seed 5 ${w} > ${RESDIR}/mem1d.sfs 2>> ${LOG}
+	${REALSFS} ${O}/one.pop0.list -em window ${w} > ${RESDIR}/disk1d.sfs 2>> ${LOG}
+	if [[ ! -s ${RESDIR}/mem1d.sfs ]] || ! cmp -s ${RESDIR}/mem1d.sfs ${RESDIR}/disk1d.sfs; then
+		problem "window EM from the blocks of one population gives another sfs than in memory (${w})"
+	fi
+done
+
 #these must exit with 1 and say why
 fails(){
 	local what=$1 msg=$2
@@ -216,5 +234,29 @@ fails "an empty block" "block [0-9]* has no sites" ${P1} -outname ${O}/x -nblock
 if ls ${O}/x.pop0.list > /dev/null 2>&1; then
 	problem "a shuffle that exits with an error writes the list"
 fi
+#the blocks are only for window EM, from one run of shuffle, all populations in their order
+L0=${O}/two.pop0.list
+L1=${O}/two.pop1.list
+fail_em(){
+	local what=$1 msg=$2
+	shift 2
+	${REALSFS} $@ > ${RESDIR}/out.txt 2> ${RESDIR}/err.txt
+	local e=$?
+	cat ${RESDIR}/err.txt >> ${LOG}
+	if [[ ${e} -ne 1 ]]; then
+		problem "${what} exited with ${e}, not 1"
+	elif ! grep -q -- "${msg}" ${RESDIR}/err.txt; then
+		problem "${what} doesn't say '${msg}'"
+	fi
+}
+fail_em "the blocks without -em window" "can only be used with -em window" ${L0} ${L1}
+fail_em "print of the blocks" "can only be used with -em window" print ${L0}
+for opt in "-nblocks 7" "-seed 5" "-r 1" "-sites ${RESDIR}/sites.txt" "-nsites 100" "-bootstrap 2"; do
+	fail_em "the blocks with ${opt}" "can't be used with the blocks of realSFS shuffle" ${L0} ${L1} -em window ${opt}
+done
+fail_em "the populations in another order" "must be the lists of one run of realSFS shuffle" ${L1} ${L0} -em window
+fail_em "one of two populations" "must be the lists of one run of realSFS shuffle" ${L0} -em window
+fail_em "blocks of two runs" "must be the lists of one run of realSFS shuffle" ${L0} ${O}/seed6.pop1.list -em window
+fail_em "the blocks with a saf file" "can't be used with other saf files" ${O}/one.pop0.list ${P2} -em window
 
 exit ${RVAL}

@@ -84,7 +84,7 @@ safstat.o: safstat.cpp safstat.h $(SAFH)
 psmcreader.o: psmcreader.cpp psmcreader.h header.h
 	$(CXX) $(FLAGS) -c psmcreader.cpp 
 
-realSFS_args.o: realSFS_args.cpp realSFS_args.h safreader.o $(SAFH)
+realSFS_args.o: realSFS_args.cpp realSFS_args.h realSFS_shuffle.h safreader.o $(SAFH)
 	$(CXX) $(FLAGS) -c realSFS_args.cpp 
 safcat.o: safcat.cpp safcat.h $(SAFH)
 	$(CXX) $(FLAGS) -c safcat.cpp
@@ -92,10 +92,10 @@ safcat.o: safcat.cpp safcat.h $(SAFH)
 saf_convert.o: saf_convert.cpp saf_convert.h header.h safcat.h
 	$(CXX) $(FLAGS) -c saf_convert.cpp
 
-realSFS_optim.o: realSFS_optim.cpp realSFS_optim.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp realSFS_shared.o
+realSFS_optim.o: realSFS_optim.cpp realSFS_optim.h realSFS_shuffle.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp realSFS_shared.o
 	$(CXX) $(FLAGS) -c realSFS_optim.cpp 
 
-realSFS_shuffle.o: realSFS_shuffle.cpp realSFS_shuffle.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp realSFS_shared.o
+realSFS_shuffle.o: realSFS_shuffle.cpp realSFS_shuffle.h realSFS_optim.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp realSFS_shared.o
 	$(CXX) $(FLAGS) -c realSFS_shuffle.cpp
 
 realSFS_dadi.o: realSFS_dadi.cpp realSFS_dadi.h $(SAFH) realSFS_args.o multisafreader.hpp Matrix.hpp
