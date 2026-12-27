@@ -35,6 +35,7 @@
 #include "safcat.h"
 #include "realSFS_optim.h"
 #include "realSFS_dadi.h"
+#include "realSFS_shuffle.h"
 #include "saf_convert.h"
 int SIG_COND =1;
 int howOften =5e6;//how often should we print out (just to make sure something is happening)
@@ -1139,6 +1140,7 @@ int main(int argc,char **argv)
     fprintf(stderr, "\tprint\t\t\t(print SAF in various formats)\n");
     fprintf(stderr, "\tprint_header\t\t(print SAF index information)\n");
     fprintf(stderr, "\tsaf2theta\t\t(create inputs for theta calculation in bands)\n");
+    fprintf(stderr, "\tshuffle\t\t\t(put the sites in -nblocks blocks at random, as -em window)\n");
     fprintf(stderr, "\ttext2saf\t\t(convert text saffile to binary safv4 file)\n");
     fprintf(stderr, "Examples:\n");
     fprintf(stderr,"\t#one-dimensional SFS\n");
@@ -1159,6 +1161,10 @@ int main(int argc,char **argv)
     fprintf(stderr,"\t./realSFS deme.saf.idx -em window\n\n");
     fprintf(stderr,"\t#two-dimensional SFS with window EM, the same result again with the same -seed\n");
     fprintf(stderr,"\t./realSFS deme1.saf.idx deme2.saf.idx -em window -seed 1\n");
+    fprintf(stderr,"\t#the same with the data on disk, for data that doesn't fit in memory: the blocks are\n");
+    fprintf(stderr,"\t#written once, then window EM reads one block at a time\n");
+    fprintf(stderr,"\t./realSFS shuffle deme1.saf.idx deme2.saf.idx -seed 1 -outname blocks/x\n");
+    fprintf(stderr,"\t./realSFS blocks/x.pop0.list blocks/x.pop1.list -em window\n");
     fprintf(stderr, "Notes:\n");
     fprintf(stderr, "\tOutput is the maximum likelihood estimate of sites for each SFS bin, as a flattened array. If multiple index files are supplied, the joint SFS is calculated. To see the SFS bins associated with each value in the array, use the 'bins' subcommand (especially useful for folded multidimensional SFS). With -bootstrap N the output is N bootstrap replicates, one per line, and not the MLE (run without -bootstrap for the MLE).\n\n");
     fprintf(stderr, "\tThe regular EM (-em em or -m 0) does an EM step on all sites per iteration. The accelerated EM (-em accel or -m 1, the default) speeds this up with SQUAREM (Varadhan and Roland 2008), it falls back to a regular EM step when an accelerated step is unstable.\n");
@@ -1185,6 +1191,10 @@ int main(int argc,char **argv)
   else if(!strcasecmp(*argv,"dadi"))
   {
     main_dadi<float>(--argc,++argv);
+  }
+  else if(!strcasecmp(*argv,"shuffle"))
+  {
+    main_shuffle(--argc,++argv);
   }
   else if(!strcasecmp(*argv,"saf2theta"))
   {

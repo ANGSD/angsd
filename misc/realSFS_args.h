@@ -14,6 +14,7 @@ typedef struct {
   int nThreads;
   std::vector<char *> sfsfname;
   std::vector<persaf *> saf;
+  std::vector<char *> shuffled;//-em window from the blocks of realSFS shuffle: a list of the blocks of each population, saf holds block 0
   //  char *fname;
   int onlyOnce;
   int emAccl;//0: regular EM, 1: accelerated EM, 2: window EM

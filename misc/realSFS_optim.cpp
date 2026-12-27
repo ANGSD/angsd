@@ -7,6 +7,7 @@ extern int howOften;
 #include "multisafreader.hpp"
 #include "misc.h"
 #include "safstat.h"
+#include "realSFS_shuffle.h"
 void readSFS(const char *fname, size_t hint, double *ret);
 
 size_t * foldremapper = NULL;
@@ -805,14 +806,18 @@ double window_step(windowPool<T> *pool,std::vector<Matrix<T> *> &mats,size_t fro
 //The log likelihood of an epoch is the sum of the log likelihoods of the blocks, each with the
 //sfs used for its EM step (as winsfs, so no extra pass over the data). Stop when the log
 //likelihood per site changes less than tole between two epochs, or after maxEpochs epochs.
+//With sb the blocks are those of realSFS shuffle, read from disk one at a time.
 //Returns the log likelihood of all sites
 template <typename T>
-double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winBlocks,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose,unsigned long seed){
-  size_t nSites = bootnSites?bootnSites:gls[0]->x;
+double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winBlocks,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose,unsigned long seed,shuffle_blocks *sb){
+  size_t nSites = sb?shuffle_blocks_sites(sb):bootnSites?bootnSites:gls[0]->x;
   //block b is the sites [blockFrom[b],blockTo[b]) of blockMats[b], empty blocks are left out
   std::vector<std::vector<Matrix<T> *> > blockMats;
   std::vector<size_t> blockFrom,blockTo;
-  if(gls[0]->blocks){
+  if(sb){
+    //the blocks of realSFS shuffle have sites
+    blockMats.resize(shuffle_blocks_n(sb));
+  }else if(gls[0]->blocks){
     for(int b=0;b<gls[0]->nBlocks;b++)
       if(gls[0]->blocks[b]->x>0){
         std::vector<Matrix<T> *> m;
@@ -870,7 +875,11 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winBlocks,
   for(int ep=0;SIG_COND&&ep<maxEpochs;ep++){
     double epochLik = 0;
     for(int b=0;SIG_COND&&b<nBlocks;b++){
-      epochLik += window_step<T>(pool,blockMats[b],blockFrom[b],blockTo[b],&post[0]);
+      if(sb){
+        std::vector<Matrix<T> *> &mats = shuffle_blocks_get(sb,b);
+        epochLik += window_step<T>(pool,mats,0,mats[0]->x,&post[0]);
+      }else
+        epochLik += window_step<T>(pool,blockMats[b],blockFrom[b],blockTo[b],&post[0]);
       normalize(&post[0],dim);
       memcpy(&window[(size_t)atWin*dim],&post[0],sizeof(double)*dim);
       atWin = (atWin+1)%winBlocks;
@@ -1015,23 +1024,28 @@ int main_opt(args *arg){
   if(nSites == 0){//if no -nSites is specified
     nSites=calc_nsites(saf,arg);
   }
+  //window EM from the blocks of realSFS shuffle: emWindow reads one block at a time, nothing is read here
+  shuffle_blocks *sb = arg->shuffled.size()?shuffle_blocks_open(arg):NULL;
+  if(sb)
+    nSites = 1;
 
   // for v4 memory check doesn't apply... TODO: could guesstimate based on file size??
-  if(fsizes<T>(saf,nSites)>getTotalSystemMemory()){
+  if(sb==NULL&&fsizes<T>(saf,nSites)>getTotalSystemMemory()){
     fprintf(stderr,"\t-> Looks like you will allocate too much memory, consider starting the program with a lower -nSites argument\n"); 
     fprintf(stderr,"\t-> nSites: %lu\n",nSites);
   }
   float bytes_req_megs=(float) fsizes<T>(saf,nSites)/1024/1024;
   float mem_avail_megs =(float) getTotalSystemMemory()/1024/1024;//in percentile
   //fprintf(stderr,"en:%zu to:%f\n",bytes_req_megs,mem_avail_megs);
-  fprintf(stderr,"\t-> The choice of -nSites will require atleast: %f megabyte memory, that is at least: %.2f%% of total memory\n",bytes_req_megs,bytes_req_megs*100/mem_avail_megs);
+  if(sb==NULL)
+    fprintf(stderr,"\t-> The choice of -nSites will require atleast: %f megabyte memory, that is at least: %.2f%% of total memory\n",bytes_req_megs,bytes_req_megs*100/mem_avail_megs);
   
   std::vector<Matrix<T> *> gls;
   for(int i=0;i<saf.size();i++){
     gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
     gls.back()->chunks = new std::vector<T*>;//the rows in big chunks
     //window EM: the sites are read into blocks at random, not with -bootstrap (it samples sites)
-    if(arg->emAccl==2&&arg->bootstrap==0)
+    if(arg->emAccl==2&&arg->bootstrap==0&&sb==NULL)
       use_blocks(gls.back(),nSites,arg->nBlocks,(unsigned long)arg->seed);
   }
 
@@ -1047,31 +1061,36 @@ int main_opt(args *arg){
   setGloc(saf,nSites);
   size_t nOptimized = 0;
   while(1) {
-    int ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,0,0);//read nsites from data, exp_master takes exp below
+    int ret = -3;//with the blocks of realSFS shuffle once, for all sites
+    if(sb==NULL)
+      ret=readdata(saf,gls,nSites,arg->chooseChr,arg->start,arg->stop,NULL,NULL,arg->fl,0,0);//read nsites from data, exp_master takes exp below
     int b=0;  
 
     //fprintf(stderr,"\t\tRET:%d gls->x:%lu\n",ret,gls[0]->x);
     //-2 is the end of a chromosome (or of -r) and -3 the end of the data. Without -r a block
     //of -nSites sites can end at the end of a chromosome, then the next chromosome follows
-    if(gls[0]->x==0&&(ret==-3||(ret==-2&&arg->chooseChr!=NULL)))
+    if(sb==NULL&&gls[0]->x==0&&(ret==-3||(ret==-2&&arg->chooseChr!=NULL)))
       break;
 
     if(ret==-2&&arg->bootstrap&&arg->resample_chr)//nspope; start pos for new chrom
       chrStart.push_back(gls[0]->x);
 
-    {
+    if(sb==NULL){
       if(gls[0]->x!=nSites&&arg->chooseChr==NULL&&ret!=-3){
         //fprintf(stderr,"continue continue\n");
         continue;
       }
     }
 
-    if(gls[0]->x==0)
+    if(sb==NULL&&gls[0]->x==0)
       continue;
     
-    exp_master<T>(gls,gls[0]->x,arg->nThreads);
-    fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",gls[0]->x);
-    nOptimized += gls[0]->x;
+    //the sites of the sfs
+    size_t nUsed = sb?shuffle_blocks_sites(sb):gls[0]->x;
+    if(sb==NULL)
+      exp_master<T>(gls,gls[0]->x,arg->nThreads);
+    fprintf(stderr,"\t-> Will run optimization on nSites: %lu\n",nUsed);
+    nOptimized += nUsed;
 
     //nspope; calculate the first site and the number of sites for each chr. Chromosomes
     //without sites are left out: the end of the last chromosome is also in chrStart when
@@ -1157,7 +1176,7 @@ int main_opt(args *arg){
       if(arg->emAccl==0)
         lik = em<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->verbose);
       else if(arg->emAccl==2)
-        lik = emWindow<float>(sfs,arg->tole,arg->maxIter,arg->nBlocks,arg->winBlocks,arg->nThreads,ndim,gls,arg->verbose,(unsigned long)arg->seed);
+        lik = emWindow<float>(sfs,arg->tole,arg->maxIter,arg->nBlocks,arg->winBlocks,arg->nThreads,ndim,gls,arg->verbose,(unsigned long)arg->seed,sb);
       else
         lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
 
@@ -1173,7 +1192,7 @@ int main_opt(args *arg){
         if (bootnSites)
           fprintf(stdout, "%f ", foldkeep[x]*bootnSites*sfs[x]);
         else
-          fprintf(stdout, "%f ", foldkeep[x]*gls[0]->x*sfs[x]);
+          fprintf(stdout, "%f ", foldkeep[x]*nUsed*sfs[x]);
       fprintf(stdout,"\n");
       fflush(stdout);
       if(SIG_COND==0){
@@ -1206,6 +1225,8 @@ int main_opt(args *arg){
       if(ret==-3)
         break;
   }
+  if(sb)
+    shuffle_blocks_close(sb);
   if(nOptimized==0){
     fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");
     exit(1);
@@ -1232,3 +1253,4 @@ int main_opt(args *arg){
 }
 
 template int main_opt<float>(args *arg);
+template void exp_master<float>(std::vector <Matrix<float> *> &gls,size_t nSites,int nThreads);

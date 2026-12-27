@@ -2,6 +2,7 @@
 #include <ctime>
 #include <unistd.h>
 #include "realSFS_args.h"
+#include "realSFS_shuffle.h"
 
 //the value after an option, exits if there is none
 static char *argval(char **&argv){
@@ -43,6 +44,8 @@ args * getArgs(int argc,char **argv){
     p->tole = 1e-10;
     return p;
   }
+  std::vector<char *> fnames;//the saf files, opened after the options
+  int nblocksGiven = 0,seedGiven = 0;
 
   while(*argv){
     //    fprintf(stderr,"%s\n",*argv);
@@ -108,12 +111,16 @@ args * getArgs(int argc,char **argv){
         exit(1);
       }
     }
-    else  if(!strcasecmp(*argv,"-nblocks"))
+    else  if(!strcasecmp(*argv,"-nblocks")){
       p->nBlocks = atoi(argval(argv));
+      nblocksGiven = 1;
+    }
     else  if(!strcasecmp(*argv,"-winblocks"))
       p->winBlocks = atoi(argval(argv));
-    else  if(!strcasecmp(*argv,"-seed"))
+    else  if(!strcasecmp(*argv,"-seed")){
       p->seed = atol(argval(argv));
+      seedGiven = 1;
+    }
     else  if(!strcasecmp(*argv,"-onlyonce"))
       p->onlyOnce = atoi(argval(argv));
     else  if(!strcasecmp(*argv,"-r")){
@@ -132,11 +139,46 @@ args * getArgs(int argc,char **argv){
     else if((*argv)[0]=='-'){
       fprintf(stderr,"\t-> Unknown option: \'%s\'\n",*argv);
       exit(1);
-    }else{
-      p->saf.push_back(persaf_init<float>(*argv,1));
-      //   fprintf(stderr,"toKeep:%p\n",p->saf[p->saf.size()-1]->toKeep);
-    }
+    }else
+      fnames.push_back(*argv);
     argv++;
+  }
+  //a list of the blocks of realSFS shuffle is used by window EM, which reads one block at a time.
+  //saf has block 0 of each population, for its nChr
+  size_t nLists = 0;
+  for(size_t i=0;i<fnames.size();i++){
+    shuffle_list l;
+    nLists += shuffle_list_read(fnames[i],l);
+  }
+  if(nLists>0&&nLists<fnames.size()){
+    fprintf(stderr,"\t-> The lists of the blocks of realSFS shuffle can't be used with other saf files\n");
+    exit(1);
+  }
+  for(size_t i=0;i<fnames.size();i++){
+    shuffle_list l;
+    if(!shuffle_list_read(fnames[i],l)){
+      p->saf.push_back(persaf_init<float>(fnames[i],1));
+      continue;
+    }
+    if(p->emAccl!=2){
+      fprintf(stderr,"\t-> '%s' is a list of the blocks of realSFS shuffle, they can only be used with -em window\n",fnames[i]);
+      exit(1);
+    }
+    shuffle_list first;
+    if(i>0&&p->shuffled.size()>0)
+      shuffle_list_read(p->shuffled[0],first);
+    if(l.pop!=(int)i||l.nPop!=(int)fnames.size()||(i>0&&(p->shuffled.size()==0||l.nBlocks!=first.nBlocks||l.seed!=first.seed||l.files.size()!=first.files.size()))){
+      fprintf(stderr,"\t-> The populations must be the lists of one run of realSFS shuffle in their order, '%s' is population %d of %d (-nblocks %d -seed %ld)\n",fnames[i],l.pop,l.nPop,l.nBlocks,l.seed);
+      exit(1);
+    }
+    if(nblocksGiven||seedGiven||p->chooseChr||p->fl||p->nSites||p->bootstrap){
+      fprintf(stderr,"\t-> -nblocks, -seed, -r, -sites, -nsites and -bootstrap can't be used with the blocks of realSFS shuffle, they were made with -nblocks %d -seed %ld\n",l.nBlocks,l.seed);
+      exit(1);
+    }
+    p->nBlocks = l.nBlocks;
+    p->seed = l.seed;
+    p->shuffled.push_back(strdup(fnames[i]));
+    p->saf.push_back(persaf_init<float>((char*)l.files[0].c_str(),1));
   }
   for(int i=0;i<p->saf.size();i++)
     persaf_set_threads(p->saf[i],p->nThreads);
@@ -160,7 +202,7 @@ args * getArgs(int argc,char **argv){
     fprintf(stderr,"\t-> Window EM: blocks:%d window:%d epochs(-maxiter):%d tole(per site):%e\n",p->nBlocks,p->winBlocks,p->maxIter,p->tole);
   }
   //-seed 0: new start values and bootstrap samples every run, -seed -1: flat start values and a fixed seed
-  if(p->seed==0){
+  if(p->seed==0&&p->shuffled.size()==0){
     p->seed = time(NULL)^((long)getpid()<<16);
     fprintf(stderr,"\t-> Using %ld as seed, use -seed %ld to get the same result again\n",p->seed,p->seed);
   }
@@ -214,5 +256,7 @@ void destroy_args(args *p){
     free(p->outname);
   for(int i=0;i<p->sfsfname.size();i++)
     free(p->sfsfname[i]);
+  for(size_t i=0;i<p->shuffled.size();i++)
+    free(p->shuffled[i]);
   delete p;
 }
