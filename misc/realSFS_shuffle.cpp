@@ -277,6 +277,7 @@ static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMe
   size_t nPiece = calc_nsites(saf,arg);
   double widest = 0;//bytes of the site of the chromosome with the widest bands
   double mostChr = 0;//the most of chr_bytes
+  size_t longestChr = 0;//the most sites of a chromosome, a piece has no more
   for(myMap::iterator it=saf[0]->mm.begin();it!=saf[0]->mm.end();++it){
     if(arg->chooseChr&&strcmp(arg->chooseChr,it->first)!=0)
       continue;
@@ -296,6 +297,7 @@ static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMe
     double cb = chr_bytes(saf,arg,it->first);
     widest = std::max(widest,bytes);
     mostChr = std::max(mostChr,cb);
+    longestChr = std::max(longestChr,(size_t)it->second.nSites);
     if(it->second.nSites*bytes+cb<=budget)
       continue;
     size_t n = budget-cb>0?(size_t)((budget-cb)/bytes):0;
@@ -308,6 +310,8 @@ static shuffle_mem plan_memory(std::vector<persaf *> &saf,args *arg,double maxMe
     fprintf(stderr,"\t-> -maxmem %g GB is too little for %d blocks of %lu population(s), it must be at least about %.3f GB (the buffers of the blocks and pieces of %lu sites). Use a larger -maxmem or fewer -nblocks\n",maxMem,arg->nBlocks,saf.size(),need/1073741824.0,minPiece);
     exit(1);
   }
+  //Matrix::mat, posiG and the block and order of each site are allocated for nPiece sites
+  nPiece = std::min(nPiece,longestChr);
   m.nPiece = nPiece>0?nPiece:1;
   m.nPiece = std::min(m.nPiece,(size_t)UINT_MAX);//the order of the sites of a piece is unsigned
   //the memory of a piece of nPiece sites of the chromosome that needs the most
