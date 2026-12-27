@@ -36,6 +36,7 @@ double ttol = 1e-16;
 int nEmIter = 0;//number of whole em iterations, the sfs is from the last one when interrupted
 int fast1d = 0;//1: one population and no folding, lik and emStep use the simple loops below
 int fast2d = 0;//1: two populations and no folding, lik and emStep use the simple loops below
+const char *emIterName = "EM iteration";//"epoch" for window EM
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
 
@@ -130,10 +131,13 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
 // normalizing all of inner (adding the zeros changes nothing). A site with wide
 // bands uses all of inner, which is faster when it touches most of it
 template <typename T>
-void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t start, size_t stop, int dim, double *inner)
+void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t start, size_t stop, int dim, double *inner, double *loglik=NULL)
 {
   for(int x=0; x<dim; x++)
     post[x] = 0.0;
+  //with loglik the log likelihood of the sites is added to it, summed in ll and added at the end
+  //(loglik is next to what other threads write, and writing it for every site is slow)
+  double ll = 0;
   if(fast1d){
     //one population and no folding: the values of a site are one band [stt,stt+len) of the sfs.
     //The same products and sums in the same order as below, so the same result
@@ -144,9 +148,12 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double sum = 0;
       for(int i=0;i<len;i++)
         sum += pre[stt+i]*row[2+i];
+      ll += log(sum);
       for(int i=0;i<len;i++)
         post[stt+i] += pre[stt+i]*row[2+i]/sum;
     }
+    if(loglik)
+      *loglik += ll;
     return;
   }
   if(fast2d){
@@ -167,6 +174,7 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
         for(int j=0;j<len1;j++)
           sum += p[j]*row0[2+i]*row1[2+j];
       }
+      ll += log(sum);
       for(int i=0;i<len0;i++){
         double *p = pre+(stt0+i)*stride0+stt1;
         double *q = post+(stt0+i)*stride0+stt1;
@@ -174,6 +182,8 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
           q[j] += p[j]*row0[2+i]*row1[2+j]/sum;
       }
     }
+    if(loglik)
+      *loglik += ll;
     return;
   }
   size_t ss, lind;
@@ -233,6 +243,7 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double sum = 0;
       for(int x=0; x<dim; x++)
 	sum += inner[x];
+      ll += log(sum);
       for(int x=0; x<dim; x++){
 	post[x] += inner[x]/sum;
 	inner[x] = 0;
@@ -245,6 +256,7 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
     double sum = 0;
     for(size_t i=0; i<touched.size(); i++)
       sum += inner[touched[i]];
+    ll += log(sum);
     for(size_t i=0; i<touched.size(); i++){
       size_t x = touched[i];
       post[x] += inner[x]/sum;
@@ -252,6 +264,8 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       seen[x] = 0;
     }
   }
+  if(loglik)
+    *loglik += ll;
 }
 
 template <typename T>
@@ -617,12 +631,295 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
   return oldLik;
 }
 
+//a barrier as pthread_barrier_t, which macOS doesn't have: barrier_wait returns when n threads
+//have called it. round changes when they all have, so a thread that wakes up early waits again
+struct windowBarrier
+{
+  pthread_mutex_t mutex;
+  pthread_cond_t cond;
+  int n;
+  int waiting;
+  unsigned long round;
+};
+
+void barrier_init(windowBarrier *b,int n)
+{
+  pthread_mutex_init(&b->mutex,NULL);
+  pthread_cond_init(&b->cond,NULL);
+  b->n = n;
+  b->waiting = 0;
+  b->round = 0;
+}
+
+void barrier_wait(windowBarrier *b)
+{
+  pthread_mutex_lock(&b->mutex);
+  unsigned long round = b->round;
+  if(++b->waiting==b->n){
+    b->waiting = 0;
+    b->round++;
+    pthread_cond_broadcast(&b->cond);
+  }else
+    while(round==b->round)
+      pthread_cond_wait(&b->cond,&b->mutex);
+  pthread_mutex_unlock(&b->mutex);
+}
+
+void barrier_destroy(windowBarrier *b)
+{
+  pthread_cond_destroy(&b->cond);
+  pthread_mutex_destroy(&b->mutex);
+}
+
+//window EM: the em steps of the blocks are short (a few ms), so the threads are started once
+//and wait at a barrier for the next step. A step is split in at most maxChunks chunks that the
+//threads take one at a time from a shared counter, so a thread that is slowed down (by another
+//process, or by the kernel) doesn't hold up the others. Every chunk has its own posterior and
+//log likelihood, added in the order of the chunks, so the result is the same for any -P
+template <typename T>
+struct windowPool
+{
+  enum{maxChunks = 100};
+  int nThreads;
+  int dim;
+  double *sfs;
+  size_t stride;//doubles for a chunk: the posterior and the log likelihood, whole cache lines
+  double *chunkBuf;
+  double **inner;//for every thread, emStep needs it
+  //the step: the sites [from,to) of mats, in nChunks chunks
+  std::vector<Matrix<T> *> *mats;
+  size_t from,to;
+  int nChunks;
+  int next;//the next chunk, taken with __atomic_fetch_add
+  int stop;
+  windowBarrier start,done;
+  pthread_t *th;
+  struct thArg{ windowPool *pool; int i; } *args;
+};
+
+//thread i does chunks until there are no more
+template <typename T>
+void window_work(windowPool<T> *pool,int i)
+{
+  size_t n = pool->to-pool->from;
+  int c;
+  while((c=__atomic_fetch_add(&pool->next,1,__ATOMIC_RELAXED))<pool->nChunks){
+    double *buf = pool->chunkBuf+c*pool->stride;
+    buf[pool->dim] = 0;
+    emStep<T>(pool->sfs,*pool->mats,buf,pool->from+n*c/pool->nChunks,pool->from+n*(c+1)/pool->nChunks,pool->dim,pool->inner[i],&buf[pool->dim]);
+  }
+}
+
+template <typename T>
+void *window_slave(void *p)
+{
+  typename windowPool<T>::thArg *a = (typename windowPool<T>::thArg *) p;
+  windowPool<T> *pool = a->pool;
+  while(1){
+    barrier_wait(&pool->start);
+    if(pool->stop)
+      break;
+    window_work<T>(pool,a->i);
+    barrier_wait(&pool->done);
+  }
+  return NULL;
+}
+
+//the calling thread is thread 0, nThreads-1 more are started
+template <typename T>
+windowPool<T> *window_start(double *sfs,int nThreads,int dim)
+{
+  windowPool<T> *pool = new windowPool<T>;
+  pool->nThreads = nThreads;
+  pool->dim = dim;
+  pool->sfs = sfs;
+  pool->stride = (dim+1+7)/8*8;
+  pool->chunkBuf = new double[pool->stride*pool->maxChunks];
+  pool->inner = new double*[nThreads];
+  for(int i=0;i<nThreads;i++)
+    pool->inner[i] = new double[dim]();//emStep needs it to be 0
+  pool->stop = 0;
+  barrier_init(&pool->start,nThreads);
+  barrier_init(&pool->done,nThreads);
+  pool->th = new pthread_t[nThreads];
+  pool->args = new typename windowPool<T>::thArg[nThreads];
+  for(int i=1;i<nThreads;i++){
+    pool->args[i].pool = pool;
+    pool->args[i].i = i;
+    if(pthread_create(&pool->th[i],NULL,window_slave<T>,(void*) &pool->args[i])){
+      fprintf(stderr,"Error creating thread\n");
+      exit(1);
+    }
+  }
+  return pool;
+}
+
+template <typename T>
+void window_stop(windowPool<T> *pool)
+{
+  pool->stop = 1;
+  barrier_wait(&pool->start);
+  for(int i=1;i<pool->nThreads;i++)
+    pthread_join(pool->th[i],NULL);
+  barrier_destroy(&pool->start);
+  barrier_destroy(&pool->done);
+  for(int i=0;i<pool->nThreads;i++)
+    delete [] pool->inner[i];
+  delete [] pool->inner;
+  delete [] pool->chunkBuf;
+  delete [] pool->th;
+  delete [] pool->args;
+  delete pool;
+}
+
+//an em step on the sites [from,to) of mats with the sfs of the pool: the posterior (not
+//normalized) in post, returns the log likelihood of the sites
+template <typename T>
+double window_step(windowPool<T> *pool,std::vector<Matrix<T> *> &mats,size_t from,size_t to,double *post)
+{
+  pool->mats = &mats;
+  pool->from = from;
+  pool->to = to;
+  pool->nChunks = to-from<(size_t)pool->maxChunks ? (int)(to-from) : (int)pool->maxChunks;
+  pool->next = 0;
+  barrier_wait(&pool->start);
+  window_work<T>(pool,0);
+  barrier_wait(&pool->done);
+  double lik = 0;
+  for(int x=0;x<pool->dim;x++)
+    post[x] = 0;
+  for(int c=0;c<pool->nChunks;c++){
+    double *buf = pool->chunkBuf+c*pool->stride;
+    for(int x=0;x<pool->dim;x++)
+      post[x] += buf[x];
+    lik += buf[pool->dim];
+  }
+  return lik;
+}
+
+//window EM (Rasmussen et al. 2022, winsfs). The sites are in nBlocks blocks at random: readGL
+//put them in a Matrix for each block, or with -bootstrap the sampled sites are sorted by block
+//here (the k'th sampled site in block site_block(seed,k,nBlocks)). For each block an EM step is
+//done with the current sfs, and the current sfs is the mean of the estimates from the last
+//winBlocks blocks (they all start as the start sfs). An epoch is an EM step for every block.
+//The log likelihood of an epoch is the sum of the log likelihoods of the blocks, each with the
+//sfs used for its EM step (as winsfs, so no extra pass over the data). Stop when the log
+//likelihood per site changes less than tole between two epochs, or after maxEpochs epochs.
+//Returns the log likelihood of all sites
+template <typename T>
+double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winBlocks,int nThreads,int dim,std::vector<Matrix<T> *> &gls,int verbose,unsigned long seed){
+  size_t nSites = bootnSites?bootnSites:gls[0]->x;
+  //block b is the sites [blockFrom[b],blockTo[b]) of blockMats[b], empty blocks are left out
+  std::vector<std::vector<Matrix<T> *> > blockMats;
+  std::vector<size_t> blockFrom,blockTo;
+  if(gls[0]->blocks){
+    for(int b=0;b<gls[0]->nBlocks;b++)
+      if(gls[0]->blocks[b]->x>0){
+        std::vector<Matrix<T> *> m;
+        for(size_t p=0;p<gls.size();p++)
+          m.push_back(gls[p]->blocks[b]);
+        blockMats.push_back(m);
+        blockFrom.push_back(0);
+        blockTo.push_back(m[0]->x);
+      }
+  }else{
+    //-bootstrap: sort the sampled sites by block (a counting sort, the order in a block is kept)
+    //TODO: blk and sorted take 12 bytes per sampled site while sorting (8 GB for 690 M sites)
+    std::vector<int> blk(nSites);
+    std::vector<size_t> start(nBlocks+1,0);
+    for(size_t k=0;k<nSites;k++){
+      blk[k] = site_block(seed,k,nBlocks);
+      start[blk[k]+1]++;
+    }
+    for(int b=0;b<nBlocks;b++)
+      start[b+1] += start[b];
+    std::vector<size_t> sorted(nSites);
+    std::vector<size_t> at(start.begin(),start.end()-1);
+    for(size_t k=0;k<nSites;k++)
+      sorted[at[blk[k]]++] = bootstrap[k];
+    memcpy(bootstrap,&sorted[0],sizeof(size_t)*nSites);
+    for(int b=0;b<nBlocks;b++)
+      if(start[b+1]>start[b]){
+        blockMats.push_back(gls);
+        blockFrom.push_back(start[b]);
+        blockTo.push_back(start[b+1]);
+      }
+  }
+  nBlocks = blockMats.size();
+  if(winBlocks>nBlocks)
+    winBlocks = nBlocks;
+  fprintf(stderr,"------------\n\t-> Window EM on %lu sites: %d blocks of about %lu sites, window of %d blocks\n",nSites,nBlocks,nSites/nBlocks,winBlocks);
+
+  //the estimates from the last winBlocks blocks, all start as the start sfs
+  normalize(sfs,dim);
+  std::vector<double> window((size_t)winBlocks*dim);
+  for(int w=0;w<winBlocks;w++)
+    memcpy(&window[(size_t)w*dim],sfs,sizeof(double)*dim);
+  int atWin = 0;
+  std::vector<double> post(dim);
+
+  //the first epoch is never the last, there is nothing to compare it with
+  double oldLik = -INFINITY;
+  //the sfs and log likelihood of the last whole epoch, given when interrupted
+  std::vector<double> good(sfs,sfs+dim);
+  double goodLik = oldLik;
+  nEmIter = 0;
+  emIterName = "epoch";
+  windowPool<T> *pool = window_start<T>(sfs,nThreads,dim);
+
+  for(int ep=0;SIG_COND&&ep<maxEpochs;ep++){
+    double epochLik = 0;
+    for(int b=0;SIG_COND&&b<nBlocks;b++){
+      epochLik += window_step<T>(pool,blockMats[b],blockFrom[b],blockTo[b],&post[0]);
+      normalize(&post[0],dim);
+      memcpy(&window[(size_t)atWin*dim],&post[0],sizeof(double)*dim);
+      atWin = (atWin+1)%winBlocks;
+      //TODO: the mean is summed again from all winBlocks estimates after every block, winBlocks*dim
+      //additions by one thread while the others wait. Nothing for 1D, a few percent for 2D, but
+      //for 3D (dim can be ~70000) it can take as long as the em steps. A running sum (add the new
+      //estimate, subtract the one it replaces), summed again once per epoch against drift, is 2*dim
+      for(int i=0;i<dim;i++){
+        double sum = 0;
+        for(int w=0;w<winBlocks;w++)
+          sum += window[(size_t)w*dim+i];
+        sfs[i] = sum/winBlocks;
+      }
+    }
+    if(SIG_COND==0)
+      break;
+    double lik = epochLik/nSites;
+    memcpy(&good[0],sfs,sizeof(double)*dim);
+    goodLik = lik;
+    nEmIter = ep+1;
+    double diff = fabs(lik-oldLik);
+    fprintf(stderr,"[epoch %d] lik(per site)=%.10f diff=%e\n",ep+1,lik,diff);
+    if(verbose){
+      fprintf(stdout,"%d\t%f",ep,lik*nSites);
+      for(int i=0;i<dim;i++)
+        fprintf(stdout,"\t%f",sfs[i]);
+      fprintf(stdout,"\n");
+    }
+    oldLik = lik;
+    if(diff<tole)
+      break;
+  }
+  window_stop<T>(pool);
+  if(SIG_COND==0){
+    memcpy(sfs,&good[0],sizeof(double)*dim);
+    oldLik = goodLik;
+  }
+  return oldLik*nSites;
+}
+
 template <typename T>
 struct expPars
 {
-  std::vector <Matrix<T> *> *gls;
-  size_t from;
-  size_t to;
+  //the pieces: the rows mat[from[k],to[k]) of mats[k]
+  std::vector <Matrix<T> *> *mats;
+  std::vector<size_t> *from;
+  std::vector<size_t> *to;
+  int threadId;//this thread does the pieces threadId, threadId+nThreads, ...
+  int nThreads;
 };
 
 //the saf files hold log likelihoods, readdata reads them as they are and exp_master takes exp
@@ -631,25 +928,45 @@ template <typename T>
 void *exp_slave(void *p)
 {
   expPars<T> &pars = *(expPars<T> *) p;
-  std::vector <Matrix<T> *> &gls = *pars.gls;
-  for(size_t i=0;i<gls.size();i++)
-    for(size_t s=pars.from;s<pars.to;s++){
-      T *row = gls[i]->mat[s];
+  for(size_t k=pars.threadId;k<pars.mats->size();k+=pars.nThreads)
+    for(size_t s=(*pars.from)[k];s<(*pars.to)[k];s++){
+      T *row = (*pars.mats)[k]->mat[s];
       for(size_t j=0;j<row[1];j++)
         row[2+j] = exp(row[2+j]);
     }
   pthread_exit(NULL);
 }
 
+//the rows of a population (or for window EM of each of its blocks) are split in pieces of at
+//most nSites/nThreads sites
 template <typename T>
 void exp_master(std::vector <Matrix<T> *> &gls,size_t nSites,int nThreads)
 {
+  std::vector<Matrix<T> *> all;
+  for(size_t p=0;p<gls.size();p++)
+    if(gls[p]->blocks)
+      all.insert(all.end(),gls[p]->blocks,gls[p]->blocks+gls[p]->nBlocks);
+    else
+      all.push_back(gls[p]);
+  size_t most = nSites/nThreads+1;
+  std::vector<Matrix<T> *> mats;
+  std::vector<size_t> from,to;
+  for(size_t m=0;m<all.size();m++){
+    size_t n = all[m]->x, k = (n+most-1)/most;
+    for(size_t i=0;i<k;i++){
+      mats.push_back(all[m]);
+      from.push_back(n*i/k);
+      to.push_back(n*(i+1)/k);
+    }
+  }
   pthread_t th[nThreads];
   expPars<T> pars[nThreads];
   for(int i=0;i<nThreads;i++){
-    pars[i].gls = &gls;
-    pars[i].from = nSites*i/nThreads;
-    pars[i].to = nSites*(i+1)/nThreads;
+    pars[i].mats = &mats;
+    pars[i].from = &from;
+    pars[i].to = &to;
+    pars[i].threadId = i;
+    pars[i].nThreads = nThreads;
     int rc = pthread_create(&th[i],NULL,exp_slave<T>,(void*) &pars[i]);
     if(rc){
       fprintf(stderr,"Error creating thread\n");
@@ -713,6 +1030,9 @@ int main_opt(args *arg){
   for(int i=0;i<saf.size();i++){
     gls.push_back(alloc<T>(nSites,saf[i]->nChr+1));
     gls.back()->chunks = new std::vector<T*>;//the rows in big chunks
+    //window EM: the sites are read into blocks at random, not with -bootstrap (it samples sites)
+    if(arg->emAccl==2&&arg->bootstrap==0)
+      use_blocks(gls.back(),nSites,arg->nBlocks,(unsigned long)arg->seed);
   }
 
   int ndim=(int) parspace(saf);
@@ -774,7 +1094,7 @@ int main_opt(args *arg){
       fprintf(stderr,"\t-> Reading SFS from file: \'%s\'\n",arg->sfsfname[0]);
       readSFS(arg->sfsfname[0],ndim,sfs);
     } else{
-      if(arg->seed==-1){
+      if(arg->seed==-1||arg->emAccl==2){//window EM starts flat, as winsfs
 	for(int i=0;i<ndim;i++)
 	  //	  sfs[i] = ((double)(ndim))/(i+1);
 	  sfs[i] = 1;
@@ -836,11 +1156,13 @@ int main_opt(args *arg){
 
       if(arg->emAccl==0)
         lik = em<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->verbose);
+      else if(arg->emAccl==2)
+        lik = emWindow<float>(sfs,arg->tole,arg->maxIter,arg->nBlocks,arg->winBlocks,arg->nThreads,ndim,gls,arg->verbose,(unsigned long)arg->seed);
       else
         lik = emAccl<float>(sfs,arg->tole,arg->maxIter,arg->nThreads,ndim,gls,arg->emAccl,arg->verbose);
 
       if(SIG_COND==0&&nEmIter==0){
-        fprintf(stderr,"\t-> Interrupted before the first EM iteration finished, no sfs is written\n");
+        fprintf(stderr,"\t-> Interrupted before the first %s finished, no sfs is written\n",emIterName);
         exit(1);
       }
       fprintf(stderr,"likelihood: %f\n",lik);
@@ -855,7 +1177,7 @@ int main_opt(args *arg){
       fprintf(stdout,"\n");
       fflush(stdout);
       if(SIG_COND==0){
-        fprintf(stderr,"\t-> Interrupted: the sfs is from EM iteration %d (likelihood %f) and has not converged, it can be continued with -sfs\n",nEmIter,lik);
+        fprintf(stderr,"\t-> Interrupted: the sfs is from %s %d (likelihood %f) and has not converged, it can be continued with -sfs\n",emIterName,nEmIter,lik);
         exit(1);
       }
       //on stderr, stdout is the sfs file

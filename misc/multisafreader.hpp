@@ -14,29 +14,44 @@ void readGL(persaf *fp, size_t nSites, size_t dim, Matrix<T> *ret, int *pp, int 
     ret->chunkAt = 0;
     ret->chunkUsed = 0;
   }
+  for(int b=0; ret->x==0&&b<ret->nBlocks; b++){//the same for the blocks of window EM
+    ret->blocks[b]->chunkAt = 0;
+    ret->blocks[b]->chunkUsed = 0;
+    ret->blocks[b]->x = 0;
+  }
   for(i=ret->x; SIG_COND&&i<nSites; i++)
   {
     if(i>0 && (i%howOften)==0)
       fprintf(stderr,"\r\t-> Has read %f million sites      ", i/1e6);
     int pos;
-    if(ret->chunks){
-      ret->mat[i] = row_room(ret);
-      ret->mat[i][1] = dim;//iter_read only makes a new row if the band is longer than this
+    //the row is in mat[i], or for window EM last in mat of the Matrix of its block
+    Matrix<T> *m = ret;
+    size_t at = i;
+    if(ret->blocks){
+      m = ret->blocks[site_block(ret->seed, i, ret->nBlocks)];
+      at = m->x;
+      mat_grow(m);
     }
-    size_t bytes_read = iter_read(fp, ret->mat[i], ret->buffer, &pos);
-    if(ret->chunks && bytes_read!=0)
-      row_keep(ret, ret->mat[i][1]);
+    if(m->chunks){
+      m->mat[at] = row_room(m);
+      m->mat[at][1] = dim;//iter_read only makes a new row if the band is longer than this
+    }
+    size_t bytes_read = iter_read(fp, m->mat[at], ret->buffer, &pos);
+    if(m->chunks && bytes_read!=0)
+      row_keep(m, m->mat[at][1]);
+    if(ret->blocks && bytes_read!=0)
+      m->x++;
     if(pp!=NULL)
       pp[i] = pos;
-    if(bytes_read!=0 && bytes_read < sizeof(T)*ret->mat[i][1])
+    if(bytes_read!=0 && bytes_read < sizeof(T)*m->mat[at][1])
     {
       fprintf(stderr,"\t-> Problem reading chunk from file, please check nChr is correct, will exit \n");
       exit(1);
     }
     if(bytes_read==0)
       break;
-    for(size_t j=0;scale2norm&&j<ret->mat[i][1];j++)
-      ret->mat[i][2+j] = exp(ret->mat[i][2+j]);
+    for(size_t j=0;scale2norm&&j<m->mat[at][1];j++)
+      m->mat[at][2+j] = exp(m->mat[at][2+j]);
   }
   ret->x=i;
   if(SIG_COND==0){

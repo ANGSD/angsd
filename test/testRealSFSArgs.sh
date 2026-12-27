@@ -64,13 +64,13 @@ works(){
 		problem "${what} exited with an error"
 	fi
 }
-works "the sfs" ${P1} -maxiter 2
-works "the 2d sfs" ${P1} ${P2} -maxiter 2
+works "the sfs" ${P1} -m 1 -maxiter 2
+works "the 2d sfs" ${P1} ${P2} -m 1 -maxiter 2
 works "saf2theta" saf2theta ${P1} -sfs ${RESDIR}/flat.sfs -outname ${RESDIR}/theta
 works "fst index" fst index ${P1} ${P2} -sfs ${RESDIR}/flat2d.sfs -fstout ${RESDIR}/fst
 
 #-r with a stop far after the last site must not allocate for all of it
-${REALSFS} ${P1} -r 1:1-300000000 -maxiter 1 > /dev/null 2> ${RESDIR}/err.txt
+${REALSFS} ${P1} -r 1:1-300000000 -m 1 -maxiter 1 > /dev/null 2> ${RESDIR}/err.txt
 cat ${RESDIR}/err.txt >> ${LOG}
 mb=$(grep "will require atleast" ${RESDIR}/err.txt | sed 's/.*atleast: \([0-9.]*\) megabyte.*/\1/')
 if [[ -z "${mb}" ]] || awk -v mb=${mb} 'BEGIN{exit !(mb>10)}'; then
@@ -112,7 +112,7 @@ fails "-r with a chromosome not in the saf" "Problem finding chromosome: '9'" ${
 fails "-win without -step" "Both -win and -step must be supplied" fst stats2 ${RESDIR}/fst.fst.idx -win 100
 fails "-r with a region without sites" "No sites to use" ${P1} -r 1:100-200
 fails "-sites without sites in the saf" "No sites to use" ${P1} -sites ${RESDIR}/sites9.txt
-fails "winsfs, which is removed" "has been removed" winsfs ${P1}
+fails "winsfs, which is removed" "use 'realSFS -em window'" winsfs ${P1}
 fails "saf2theta without -outname" "Must supply -outname" saf2theta ${P1} -sfs ${RESDIR}/flat.sfs
 fails "saf2theta with two saf files" "Must supply one, and only one saf.idx file" saf2theta ${P1} ${P2} -sfs ${RESDIR}/flat.sfs -outname ${RESDIR}/bad
 fails "saf2theta without -sfs" "Must supply one, and only one -sfs" saf2theta ${P1} -outname ${RESDIR}/bad

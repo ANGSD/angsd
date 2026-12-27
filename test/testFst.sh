@@ -39,13 +39,13 @@ ${WDIR}/angsd -glf ${ODIR}/pop2.glf.gz -nind 7 -doSaf 1 -out ${ODIR}/pop2 -fai $
 ${WDIR}/angsd -glf ${ODIR}/pop3.glf.gz -nind 9 -doSaf 1 -out ${ODIR}/pop3 -fai ${ODIR}/fai.fai -issim 1 2>>${LOG}
 
 echo "Calculating perpop sfs based on the perpop saf" >>${LOG} 2>&1
-${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx -seed -1 >${ODIR}/pop1.saf.idx.ml 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx -seed -1 >${ODIR}/pop2.saf.idx.ml 2>>${LOG}
-${WDIR}/misc/realSFS ${ODIR}/pop3.saf.idx -seed -1 >${ODIR}/pop3.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop1.saf.idx -m 1 -seed -1 >${ODIR}/pop1.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop2.saf.idx -m 1 -seed -1 >${ODIR}/pop2.saf.idx.ml 2>>${LOG}
+${WDIR}/misc/realSFS ${ODIR}/pop3.saf.idx -m 1 -seed -1 >${ODIR}/pop3.saf.idx.ml 2>>${LOG}
 echo "Calculating parwise 2d sfs" >>${LOG} 2>&1
 #stderr is kept to check the fst from the 2d sfs below
 for P in pop1.pop2 pop1.pop3 pop2.pop3; do
-    ${WDIR}/misc/realSFS ${ODIR}/${P%.*}.saf.idx ${ODIR}/${P#*.}.saf.idx -seed -1 >${ODIR}/${P}.saf.idx.ml 2>${ODIR}/${P}.2dsfs.log
+    ${WDIR}/misc/realSFS ${ODIR}/${P%.*}.saf.idx ${ODIR}/${P#*.}.saf.idx -m 1 -seed -1 >${ODIR}/${P}.saf.idx.ml 2>${ODIR}/${P}.2dsfs.log
     cat ${ODIR}/${P}.2dsfs.log >>${LOG}
 done
 echo "Calculating fst index for 3 pairwise, and multi fst" >>${LOG} 2>&1
