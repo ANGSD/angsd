@@ -109,7 +109,7 @@ void abcSaf::getOptions(argStruct *arguments){
   if(doSaf && (anc==NULL&&isSim==0) ){
     if(doSaf!=5 ){
       fprintf(stderr,"\t-> Must supply -anc for polarizing the spectrum\n");
-      exit(0);
+      exit(1);
     }
   }
 
@@ -122,7 +122,7 @@ void abcSaf::getOptions(argStruct *arguments){
     if(doMajorMinor==0){
       
       fprintf(stderr,"\t-> for -doSaf 5 you must infer major and minor\n");
-      exit(0);
+      exit(1);
     }
   }
   int ai = arguments->inputtype;
@@ -130,7 +130,7 @@ void abcSaf::getOptions(argStruct *arguments){
     if(GL==0 &&(ai!=INPUT_GLF && ai !=INPUT_GLF3 && ai !=INPUT_VCF_GL &&ai !=INPUT_BEAGLE&&ai!=INPUT_GLF10_TEXT&&ai!=INPUT_BEAGLE_GL)){
       fprintf(stderr,"\t-> Must supply genotype likelihoods (-GL [INT])\n");
       printArg(arguments->argumentFile);
-      exit(0);
+      exit(1);
     }
   }
   if(doSaf==4){
@@ -147,7 +147,7 @@ void abcSaf::getOptions(argStruct *arguments){
     doMaf = angsd::getArg("-doMaf",doMaf,arguments);
     if(doMajorMinor==0||doMaf==0){
       fprintf(stderr,"\t-> Must have major/minor and MAF for using the inbreeding version of realSFS\n");
-      exit(0);
+      exit(1);
     }
     char *indF_name = NULL;
     indF_name =  angsd::getArg("-indF",indF_name,arguments);
@@ -495,7 +495,7 @@ void filipe::algoJoint(double **liks,char *anc,int nsites,int numInds,int underF
 
   if(anc==NULL||liks==NULL){
     fprintf(stderr,"problems receiving data in [%s] will exit (likes=%p||ancestral=%p)\n",__FUNCTION__,liks,anc);
-    exit(0);
+    exit(1);
   }
   double sumMinors[2*numInds+1];  //the sum of the 3 different minors
   double m[numInds][3];  //HWE priors
@@ -704,7 +704,7 @@ void abcSaf::algoJointPost(double **post,
       if(liks[i] < 0.0)
       {
         fprintf(stderr, "Negative genotype probability in %s will exit (site=%d,ind=%d,lik=%f)\n", __FUNCTION__, s, i, liks[i]);
-        exit(0);
+        exit(1);
       }
     }
     memcpy(hj, liks, 3*sizeof(double));
@@ -768,7 +768,7 @@ void abcSaf::algoJointHap(double **liks,
   if(anc==NULL||liks==NULL)
   {
     fprintf(stderr,"problems receiving data in [%s] will exit (likes=%p||ancestral=%p)\n",__FUNCTION__,liks,anc);
-    exit(0);
+    exit(1);
   }
 
   double sumMinors[numChr+1];
@@ -890,7 +890,7 @@ void abcSaf::algoJoint(double **liks,
   if(anc==NULL||liks==NULL)
   {
     fprintf(stderr, "\t-> problems receiving data in [%s] will exit (likes=%p||ancestral=%p)\n", __FUNCTION__, liks, anc);
-    exit(0);
+    exit(1);
   }
 
   double sumMinors[numChr+1]; //the sum of the 3 different minors
@@ -1043,7 +1043,7 @@ void abcSaf::algoJointMajorMinor(double **liks,
   if(liks==NULL)
   {
     fprintf(stderr,"problems receiving data in [%s] will exit (likes=%p)\n", __FUNCTION__, liks);
-    exit(0);
+    exit(1);
   }
 
   for(int it=0; it<nsites; it++) 
@@ -1158,7 +1158,7 @@ void abcSaf::algoJointMajorMinorHap(double **liks,
   if(liks==NULL)
   {
     fprintf(stderr,"problems receiving data in [%s] will exit (likes=%p)\n", __FUNCTION__, liks);
-    exit(0);
+    exit(1);
   }
 
   for(int it=0; it<nsites; it++) 

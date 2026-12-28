@@ -80,6 +80,13 @@ check1 ${BAM} -GL 1 -doGlf 7
 check1 -vcf-pl vcfthreads/in.vcf.gz -doMajorMinor 1 -doMaf 2
 check1 -vcf-pl vcfthreads/in.vcf.gz -doMajorMinor 1 -doMaf 3
 
+#-doSaf without -anc, without -GL, 5 without -doMajorMinor and 2 without -doMaf exited with 0
+ANC="-anc thetacat/ref.fa"
+check1 ${BAM} -GL 1 -doSaf 1
+check1 ${BAM} -doSaf 1 ${ANC}
+check1 ${BAM} -GL 1 -doSaf 5
+check1 ${BAM} -GL 1 -doSaf 2 ${ANC} -doMajorMinor 1
+
 #and with everything needed it must work
 ${ANGSD} ${IN} -doMaf 1 -doPost 1 -doGeno 2 -doCounts 1 -geno_minDepth 2 -out ${RESDIR}/ok >> ${LOG} 2>&1
 e=$?
