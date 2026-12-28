@@ -132,8 +132,10 @@ misc: analysisFunction.o bfgs.o prep_sites.o aio.o chisquare.o
 
 -include $(OBJ:.o=.d)
 
-#objects include htslib headers, so ./htslib must be in place first (also with make -j)
-$(OBJ): | $(HTSLIB_DEP)
+#objects include htslib headers, so ./htslib must be in place first (also with make -j).
+#The same for version.h, otherwise the version.h of htslib is included. Only the objects
+#that include version.h (see the .d files) are compiled again when the version changes
+$(OBJ): | version.h $(HTSLIB_DEP)
 
 %.o: %.c
 	$(CC) -c  $(CFLAGS) $*.c
