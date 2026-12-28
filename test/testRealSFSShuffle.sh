@@ -103,7 +103,7 @@ shuffle(){
 		problem "${what}: the blocks don't hold the sites of the saf files ($(wc -l < ${RESDIR}/got.txt) and $(wc -l < ${RESDIR}/want.txt) sites)"
 	fi
 	#the same sites in the blocks of every population
-	for i in $(seq 1 $((npop-1))); do
+	for ((i=1;i<npop;i++)); do #not seq: seq 1 0 gives 1 0 on macOS
 		for b in $(seq 1 $(blocks ${o} 0 | wc -l)); do
 			if ! cmp -s <(${REALSFS} print $(blocks ${o} 0 | sed -n ${b}p) 2>/dev/null | cut -f1,2) <(${REALSFS} print $(blocks ${o} ${i} | sed -n ${b}p) 2>/dev/null | cut -f1,2); then
 				problem "${what}: block ${b} of population ${i} doesn't have the sites of population 0"

@@ -129,6 +129,10 @@ fails "bins without saf files" "No saf.idx files" bins -fold 1
 ${REALSFS} text2saf ${RESDIR}/empty.txt -outnames ${RESDIR}/sub/empty -nchr 4 -isbanded 0 >> ${LOG} 2>&1
 E=${RESDIR}/sub/empty.saf.idx
 printf ">1\nACGT\n" > ${RESDIR}/ref.fa
+#macOS has no timeout, use the alarm of perl there
+if ! command -v timeout > /dev/null; then
+	timeout(){ perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
+fi
 empty(){
 	local what=$1 want=$2
 	shift 2
