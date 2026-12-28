@@ -64,8 +64,6 @@ int set_intersect_pos(std::vector<persaf *> &saf,char *chooseChr,int start,int s
       *curChr=it_outer->first;
     fprintf(stderr,"\t-> Is in multi sfs, will now read data from chr:%s\n",chooseChr);
   }
-  fprintf(stderr,"\t-> hello Im the master merge part of realSFS. and I'll now do a tripple bypass to find intersect \n");
-  fprintf(stderr,"\t-> 1) Will set iter according to chooseChr and start and stop, and possibly using -sites\n");
   ASSERT(chooseChr!=NULL);
   //check that chooseChr exists in all pops.
   for(int j=0;j<saf.size();j++){
