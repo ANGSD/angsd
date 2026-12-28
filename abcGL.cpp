@@ -36,6 +36,7 @@ extern int refToInt[256];
 
 static float *logfactorial=NULL;
 
+//each line has the 16 values of the 4x4 error matrix (as written by -doError), the mean of the lines is used
 void readError(double **errors,const char *fname){
   fprintf(stderr,"will try to read errorestimates from file:%s\n",fname);
   FILE *fp=NULL;
@@ -49,11 +50,31 @@ void readError(double **errors,const char *fname){
   for(int i=0;i<16;i++) res[i] = 0;
 
   int nLines =0;
+  int lineNr =0;//with the empty lines, for the messages
   while(fgets(buf,LENS,fp)){
-    res[0] += atof(strtok(buf," \t\n"));
-    for(int i=1;i<16;i++)
-      res[i] += atof(strtok(NULL," \t\n"));
+    lineNr++;
+    char *tok = strtok(buf," \t\r\n");
+    if(tok==NULL)//empty line
+      continue;
+    for(int i=0;i<16;i++){
+      if(tok==NULL){
+	fprintf(stderr,"\t-> Problem with -errors file: \'%s\' line %d has %d values, but must have 16\n",fname,lineNr,i);
+	exit(1);
+      }
+      char *end;
+      double val = strtod(tok,&end);
+      if(*end!='\0'||!(val>=0&&val<=1)){//also nan
+	fprintf(stderr,"\t-> Problem with -errors file: \'%s\' line %d: \'%s\' is not a number between 0 and 1\n",fname,lineNr,tok);
+	exit(1);
+      }
+      res[i] += val;
+      tok = strtok(NULL," \t\r\n");
+    }
     nLines ++;
+  }
+  if(nLines==0){
+    fprintf(stderr,"\t-> Problem with -errors file: \'%s\' has no error rates\n",fname);
+    exit(1);
   }
   for(int j=0;j<16;j++)
     fprintf(stderr,"%f\t",res[j]);
@@ -62,6 +83,17 @@ void readError(double **errors,const char *fname){
   for(int i=0;i<4;i++)
     for(int j=0;j<4;j++)
       errors[i][j] = res[pos++]/(1.0*nLines);
+  //1 minus the errors of a base is the probability of no error, it must be above 0
+  for(int i=0;i<4;i++){
+    double sum =0;
+    for(int j=0;j<4;j++)
+      if(i!=j)
+	sum += errors[i][j];
+    if(sum>=1){
+      fprintf(stderr,"\t-> Problem with -errors file: \'%s\' the error rates of base %c sum to %f, but must be below 1\n",fname,"ACGT"[i],sum);
+      exit(1);
+    }
+  }
   if(fp) fclose(fp);
 }
 

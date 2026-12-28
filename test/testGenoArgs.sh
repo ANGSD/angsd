@@ -57,6 +57,23 @@ check1 ${BAM} -GL 4
 check1 ${BAM} -GL 6
 check1 ${BAM} -GL 1 -doGlf 2
 check1 ${BAM} -GL 4 -doCounts 1 -errors ${RESDIR}/notthere.errors
+#-errors files that are empty (gave nan), with too few values (crashed), with text or with impossible rates
+E16="0 0.01 0.02 0.03 0.01 0 0.02 0.03 0.01 0.02 0 0.03 0.01 0.02 0.03 0"
+: > ${RESDIR}/empty.errors
+echo "0 0.01 0.02" > ${RESDIR}/short.errors
+printf "${E16}\n0 0.01\n" > ${RESDIR}/short2.errors
+echo "${E16/0.02/abc}" > ${RESDIR}/text.errors
+echo "${E16/0.02/nan}" > ${RESDIR}/nan.errors
+echo "${E16/0.02/-0.02}" > ${RESDIR}/negative.errors
+echo "0 0.5 0.5 0.5 ${E16#* * * * }" > ${RESDIR}/sum.errors
+for f in empty short short2 text nan negative sum; do
+	check1 ${BAM} -GL 4 -doCounts 1 -doGlf 4 -errors ${RESDIR}/${f}.errors
+	if ! tail -5 ${LOG} | grep -q "Problem with -errors file"; then
+		echo "Problem with -errors ${f}.errors: no message about the file"
+		RVAL=1
+	fi
+done
+check1 ${BAM} -doMajorMinor 2 -doCounts 1 -doError 1 -errors ${RESDIR}/short.errors
 check1 ${BAM} -GL 1 -doGlf 5
 check1 ${BAM} -GL 1 -doGlf 7
 #-doMaf 2 (unknown minor) with vcf input, which only has 3 likelihoods per sample, gave nan (#494)
@@ -74,6 +91,21 @@ ${ANGSD} ${BAM} -GL 1 -doMajorMinor 7 -ref thetacat/ref.fa -doMaf 1 -out ${RESDI
 e=$?
 if [[ ${e} -ne 0 ]]; then
 	echo "Problem with -doMajorMinor 7 -ref: exit code ${e}, not 0"
+	RVAL=1
+fi
+
+#the mean of the lines of -errors, an empty line at the end is not a line
+printf "0 0.02 0.02 0.03 ${E16#* * * * }\n0 0 0.02 0.03 ${E16#* * * * }\n\n" > ${RESDIR}/two.errors
+echo "${E16}" > ${RESDIR}/one.errors
+for f in one two; do
+	if ! ${ANGSD} ${BAM} -GL 4 -doCounts 1 -doGlf 4 -errors ${RESDIR}/${f}.errors -out ${RESDIR}/${f} >> ${LOG} 2>&1; then
+		echo "Problem with -errors ${f}.errors: exited with an error"
+		RVAL=1
+	fi
+	gzip -dc ${RESDIR}/${f}.glf.gz > ${RESDIR}/${f}.glf
+done
+if [[ ! -s ${RESDIR}/one.glf ]] || grep -q nan ${RESDIR}/one.glf || ! cmp -s ${RESDIR}/one.glf ${RESDIR}/two.glf; then
+	echo "Problem with -errors: the mean of two lines doesn't give the likelihoods of the mean"
 	RVAL=1
 fi
 
