@@ -129,4 +129,22 @@ elif [[ ${nbad} -ne 0 ]]; then
 	echo "Problem with -postCutoff 0.2: ${nbad} genotypes called without reads or not called with reads"
 	RVAL=1
 fi
+
+#-geno_minMM must remove the genotypes without reads (0/0), with -skipMissing 0 they are called from the
+#frequency. The genotypes with reads must be the same as with -skipMissing 1
+for sm in 0 1; do
+	${ANGSD} ${IN} -doMaf 1 -doPost 1 -doGeno 2 -doCounts 1 -geno_minMM 0.9 -skipMissing ${sm} -out ${RESDIR}/minmm${sm} >> ${LOG} 2>&1 || { echo "Problem with -geno_minMM 0.9 -skipMissing ${sm}: exit code $?"; exit 1; }
+	gzip -dc ${RESDIR}/minmm${sm}.geno.gz > ${RESDIR}/minmm${sm}.txt
+done
+nbad=$(awk 'NR==FNR{k=$1":"$2; d1[k]=$3; d2[k]=$4; next}
+	{k=$1":"$2; if((d1[k]==0&&$3!=-1)||(d2[k]==0&&$4!=-1)) bad++}
+	END{print bad+0}' ${RESDIR}/posdepth.txt ${RESDIR}/minmm0.txt)
+if [[ ! -s ${RESDIR}/minmm0.txt || ${nbad} -ne 0 ]]; then
+	echo "Problem with -geno_minMM -skipMissing 0: ${nbad} sites with genotypes called without reads"
+	RVAL=1
+fi
+if ! cmp -s ${RESDIR}/minmm0.txt ${RESDIR}/minmm1.txt; then
+	echo "Problem with -geno_minMM: -skipMissing 0 and 1 don't give the same genotypes"
+	RVAL=1
+fi
 exit ${RVAL}
