@@ -416,7 +416,7 @@ double em(double *sfs,double tole,int maxIter,int nThreads,int dim,std::vector<M
   if(verbose){
     fprintf(stdout,"%d\t%f",-1,oldLik);
     for(int i=0;i<dim;i++)
-      fprintf(stdout,"\t%f",sfs[i]);
+      fprintf(stdout,"\t%.10e",sfs[i]);
     fprintf(stdout,"\n");
   }
 
@@ -456,7 +456,7 @@ double em(double *sfs,double tole,int maxIter,int nThreads,int dim,std::vector<M
     if(verbose){
       fprintf(stdout,"%d\t%f",it,lik);
       for(int i=0;i<dim;i++)
-        fprintf(stdout,"\t%f",sfs[i]);
+        fprintf(stdout,"\t%.10e",sfs[i]);
       fprintf(stdout,"\n");
     }
     if((fabs(lik-oldLik)<tole)||(0&&(sqrt(sr2)<tole))){//should update simfiles...
@@ -489,7 +489,7 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
   if(verbose){
     fprintf(stdout,"%d\t%f",-1,oldLik);
     for(int i=0;i<dim;i++)
-      fprintf(stdout,"\t%f",p[i]);
+      fprintf(stdout,"\t%.10e",p[i]);
     fprintf(stdout,"\n");
   }
 
@@ -617,7 +617,7 @@ double emAccl(double *p,double tole,int maxIter,int nThreads,int dim,std::vector
     if(verbose){
       fprintf(stdout,"%d\t%f",iter,lik);
       for(int i=0;i<dim;i++)
-        fprintf(stdout,"\t%f",p[i]);
+        fprintf(stdout,"\t%.10e",p[i]);
       fprintf(stdout,"\n");
     }
     if(std::isnan(lik)) {
@@ -933,7 +933,7 @@ double emWindow(double *sfs,double tole,int maxEpochs,int nBlocks,int winBlocks,
     if(verbose){
       fprintf(stdout,"%d\t%f",ep,lik*nSites);
       for(int i=0;i<dim;i++)
-        fprintf(stdout,"\t%f",sfs[i]);
+        fprintf(stdout,"\t%.10e",sfs[i]);
       fprintf(stdout,"\n");
     }
     oldLik = lik;
