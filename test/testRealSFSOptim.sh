@@ -10,7 +10,7 @@
 #    the last whole EM iteration is written and it exits with 1
 # And window EM (-em window): the same sites in the blocks, 2d, -fold,
 # -bootstrap, the same result for the same -seed and any -P, close to the
-# accelerated EM, ctrl+c, and errors for bad -em, -m, -nblocks, -winblocks and
+# accelerated EM, a site with a likelihood of 0, ctrl+c, and errors for bad -em, -m, -nblocks, -winblocks and
 # -maxiter
 # The saf files are made with text2saf.
 #
@@ -154,6 +154,25 @@ d=$(paste <(tr ' ' '\n' < ${RESDIR}/w1.sfs) <(tr ' ' '\n' < ${RESDIR}/accl.sfs) 
 if [[ "${d}" != "0" ]]; then
 	problem "-em window differs from the accelerated EM in more than 2% of the sites"
 fi
+
+#window EM can make a value of the sfs exactly 0 and a later site then has a likelihood of 0 (it
+#used to make the whole sfs nan, as in 2d at high depth). z: 1000 sites with 0 derived alleles,
+#then 1 with 1. With 1 block in the window the blocks before the last one make the sfs (1,0,0)
+for i in $(seq 1 1000); do printf "1\t%s\t0\t-inf\t-inf\n" ${i}; done > ${RESDIR}/z.txt
+printf "1\t1001\t-inf\t0\t-inf\n" >> ${RESDIR}/z.txt
+mksaf z 2
+Z=${RESDIR}/z.saf.idx
+for a in "${Z}" "${Z} ${Z}" "${Z} ${Z} -fold 1" "${Z} ${Z} ${Z}"; do
+	${REALSFS} ${a} -em window -nblocks 10 -winblocks 1 -seed 1 -maxiter 3 > ${RESDIR}/z.sfs 2> ${RESDIR}/err.txt
+	e=$?
+	cat ${RESDIR}/err.txt >> ${LOG}
+	if [[ ${e} -ne 0 ]] || grep -q nan ${RESDIR}/z.sfs || grep "^\[epoch" ${RESDIR}/err.txt | grep -q nan; then
+		problem "a site with a likelihood of 0 in window EM gave exit ${e} or nan for '${a}'"
+	fi
+	if ! grep -q "the sfs gave it a likelihood of 0" ${RESDIR}/err.txt; then
+		problem "no warning for a site with a likelihood of 0 in window EM for '${a}'"
+	fi
+done
 
 #ctrl+c during the EM: the sfs of the last whole iteration, its likelihood, and exit 1
 for m in "-m 0" "-m 1" "-em window"; do

@@ -38,6 +38,11 @@ int nEmIter = 0;//number of whole em iterations, the sfs is from the last one wh
 int fast1d = 0;//1: one population and no folding, lik and emStep use the simple loops below
 int fast2d = 0;//1: two populations and no folding, lik and emStep use the simple loops below
 const char *emIterName = "EM iteration";//"epoch" for window EM
+//sites that the sfs gives a likelihood of 0: all the values of the sfs in their bands are 0. Window EM
+//can make a value of the sfs exactly 0 (when no site of the last -winblocks blocks has it in its band, as
+//with the narrow bands of high depth data in 2D), and it then stays 0. Such a site is left out of the em
+//step and the log likelihood (log(0) and 0/0 would make the whole sfs nan)
+size_t zeroLikSites = 0;
 
 bool multi_saf_loop (int *bin, int *nchr, int i);
 
@@ -57,7 +62,8 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
       double tmp = 0;
       for(int i=0;i<len;i++)
         tmp += sfs[stt+i]*row[2+i];
-      r += log(tmp);
+      if(tmp>0)
+        r += log(tmp);
     }
     return r;
   }
@@ -78,7 +84,8 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
         for(int j=0;j<len1;j++)
           tmp += p[j]*row0[2+i]*row1[2+j];
       }
-      r += log(tmp);
+      if(tmp>0)
+        r += log(tmp);
     }
     return r;
   }
@@ -120,7 +127,8 @@ double lik(double *sfs, std::vector< Matrix<T> *> &gls, size_t from, size_t to)
     }
     while(multi_saf_loop(bin, len, gls.size()-1));
 
-    r += log(tmp);
+    if(tmp>0)
+      r += log(tmp);
   }
   return r;
 }
@@ -149,6 +157,10 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double sum = 0;
       for(int i=0;i<len;i++)
         sum += pre[stt+i]*row[2+i];
+      if(sum==0){
+        __atomic_add_fetch(&zeroLikSites,1,__ATOMIC_RELAXED);
+        continue;
+      }
       ll += log(sum);
       for(int i=0;i<len;i++)
         post[stt+i] += pre[stt+i]*row[2+i]/sum;
@@ -174,6 +186,10 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
         double *p = pre+(stt0+i)*stride0+stt1;
         for(int j=0;j<len1;j++)
           sum += p[j]*row0[2+i]*row1[2+j];
+      }
+      if(sum==0){
+        __atomic_add_fetch(&zeroLikSites,1,__ATOMIC_RELAXED);
+        continue;
       }
       ll += log(sum);
       for(int i=0;i<len0;i++){
@@ -244,6 +260,10 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
       double sum = 0;
       for(int x=0; x<dim; x++)
 	sum += inner[x];
+      if(sum==0){
+        __atomic_add_fetch(&zeroLikSites,1,__ATOMIC_RELAXED);
+        continue;//inner is all 0
+      }
       ll += log(sum);
       for(int x=0; x<dim; x++){
 	post[x] += inner[x]/sum;
@@ -257,6 +277,14 @@ void emStep(double *pre, std::vector<Matrix<T> *> &gls, double *post, size_t sta
     double sum = 0;
     for(size_t i=0; i<touched.size(); i++)
       sum += inner[touched[i]];
+    if(sum==0){
+      __atomic_add_fetch(&zeroLikSites,1,__ATOMIC_RELAXED);
+      for(size_t i=0; i<touched.size(); i++){
+        inner[touched[i]] = 0;
+        seen[touched[i]] = 0;
+      }
+      continue;
+    }
     ll += log(sum);
     for(size_t i=0; i<touched.size(); i++){
       size_t x = touched[i];
@@ -1227,6 +1255,8 @@ int main_opt(args *arg){
   }
   if(sb)
     shuffle_blocks_close(sb);
+  if(zeroLikSites>0)
+    fprintf(stderr,"\t-> Warning: %lu times a site was left out of an %s, the sfs gave it a likelihood of 0 (all the values of the sfs in its bands were 0)\n",zeroLikSites,emIterName);
   if(nOptimized==0){
     fprintf(stderr,"\t-> No sites to use (check -r and -sites)\n");
     exit(1);
